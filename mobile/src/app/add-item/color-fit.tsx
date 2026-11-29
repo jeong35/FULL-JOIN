@@ -4,11 +4,13 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWi
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Rect } from 'react-native-svg';
 
+import { ChoiceSheet } from '@/components/ChoiceSheet';
 import { ClothPattern } from '@/components/ClothPattern';
 import { ColorSwatch } from '@/components/ColorSwatch';
 import { GlassView } from '@/components/GlassView';
 import { CheckMark } from '@/components/Icons';
 import { KindIcon } from '@/components/KindIcon';
+import { MaterialSwatch, SWATCH_NEUTRAL } from '@/components/MaterialSwatch';
 import { LookIcon } from '@/components/WardrobeIcon';
 import { DetailHeader, InfoBar, PrimaryButton, ProgressSteps, SegmentedControl, SmallWhiteButton } from '@/components/ui';
 import {
@@ -38,6 +40,7 @@ import {
   overlayKey,
   PATTERN_SHAPE_GROUP,
   argyleFor,
+  weaveFor,
   patternFill,
   pickIcon,
   shapesFor,
@@ -105,7 +108,12 @@ const COLOR_COLUMN_GAP = 10;
 const TILE_GAP = 8;
 const NEUTRAL_HEX = '#D9D3E3';
 const UNKNOWN_FIT = '모르겠어요';
-const MATERIAL_HINT = '누르면 어떤 소재인지 알려 줘요 · 여러 개 골라도 돼요';
+// 꾸밈 · 소재는 칸에 고른 것만 보이고, 누르면 아래에서 올라오는 시트에서 천 견본 · 설명을 보며 고른다(11/29 "안에 들어가서 고르는 게 나을 것 같은데").
+const inSheet = (g: AddItemGroup) => g.ui === 'chips' && (g.role === 'mat' || g.title === '꾸밈');
+const DECO_NOTES: Record<string, string> = {
+  레이스: '구멍 뚫린 꽃 · 무늬 천을 덧댄 것 — 블라우스 · 원피스 장식',
+  시스루: '속이 비치는 얇은 천',
+};
 
 function toggle(group: AddItemGroup, current: readonly string[], value: string): string[] {
   if (group.multi) return current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
@@ -148,7 +156,7 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
       : spec.groups.filter((group) => (group.role === 'color' && preset.color) || (isFitGroup(group) && preset.fit)).map((group) => group.title),
   ));
   const [open, setOpen] = useState(false);
-  const [materialNote, setMaterialNote] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const wardrobe = useWardrobe();
@@ -187,13 +195,23 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
     setSaveError(null);
     if (group.role === 'color' && next[0]) track('wardrobe_color_select', { kind, color: next[0] });
     if (isFitGroup(group) && next[0]) track('wardrobe_fit_select', { kind, fit: next[0] });
-    if (group.role === 'mat') {
-      const label = option(group.options.find((o) => option(o).v === value) ?? value).label ?? value;
-      // 신발·가방은 부위용 설명이 따로 있다('신발|면' — 11/27). 없으면 공통 설명.
-      const note = art.materialNotes[`${slot}|${value}`] ?? art.materialNotes[value] ?? '';
-      setMaterialNote(next.includes(value) ? `${label} — ${note}` : null);
-    }
   }
+
+  /** 시트의 '다 지우기': 고른 것을 비운다(안 보이는 기본값 — 니트의 소재 '니트' — 은 그대로). */
+  function clearGroup(group: AddItemGroup) {
+    const hidden = group.options.map(option).filter((o) => o.hide).map((o) => o.v);
+    setSel({ ...sel, [group.title]: (sel[group.title] ?? []).filter((v) => hidden.includes(v)) });
+    setTouched(new Set([...touched, group.title]));
+    setSaveError(null);
+  }
+
+  // 천 견본 색: 고른 옷 색. 안 골랐거나 멀티 · 기타면 베이지(데님 · 가죽 · 스웨이드는 그 천다운 색).
+  const swatchNeutral = color === null || color === '멀티' || color === '기타';
+  const swatchBase = swatchNeutral ? SWATCH_NEUTRAL : COLOR_HEX[color];
+  const swatchOf = (v: string, size: number) => <MaterialSwatch name={v} base={swatchBase} neutral={swatchNeutral} size={size} />;
+  const sheetGroup = sheet === null ? undefined : spec.groups.find((g) => g.title === sheet);
+  // 신발·가방은 부위용 설명이 따로 있다('신발|면' — 11/27). 없으면 공통 설명.
+  const choiceNote = (g: AddItemGroup, v: string) => (g.role === 'mat' ? art.materialNotes[`${slot}|${v}`] ?? art.materialNotes[v] : DECO_NOTES[v]);
 
   function chooseShape(shape: string) {
     setSel({ ...sel, [PATTERN_SHAPE_GROUP]: [shape] });
@@ -243,7 +261,7 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
     }
   }
 
-  const groupProps = { art, spec, sel, kind, color, ovKey, pattern, onChoose: choose };
+  const groupProps = { art, spec, sel, kind, color, fit, ovKey, pattern, onChoose: choose };
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -314,7 +332,8 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
                 <Text style={styles.moreTitle}>
                   더 자세히<Text style={styles.note}> · 안 골라도 돼요</Text>
                 </Text>
-                <Text style={styles.moreNames}>{moreGroups.map((g) => g.label ?? g.title).join(' · ')}</Text>
+                {/* 칸 이름을 다 늘어놓으면(니트는 12칸) 길어서 짧은 안내로(11/27) */}
+                <Text style={styles.moreNames}>옷의 디테일을 정해요</Text>
               </View>
               <Text style={styles.moreToggle}>{open ? '접기 ▴' : '펼치기 ▾'}</Text>
             </Pressable>
@@ -327,8 +346,11 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
                       {g.label ?? g.title}
                       {g.note ? <Text style={styles.note}> · {g.note}</Text> : null}
                     </Text>
-                    <GroupOptions group={g} {...groupProps} />
-                    {g.role === 'mat' && <Text style={styles.materialNote}>{materialNote ?? MATERIAL_HINT}</Text>}
+                    {inSheet(g) ? (
+                      <ChoiceField group={g} chosen={sel[g.title] ?? []} swatch={(v) => swatchOf(v, 22)} onPress={() => setSheet(g.title)} />
+                    ) : (
+                      <GroupOptions group={g} {...groupProps} />
+                    )}
                     {g.title === '무늬' && sel['무늬']?.[0] !== undefined && sel['무늬'][0] in PATTERN_SHAPES && (
                       <PatternShapes
                         pattern={sel['무늬'][0] as keyof typeof PATTERN_SHAPES}
@@ -342,6 +364,21 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
           </GlassView>
         )}
       </ScrollView>
+
+      {sheetGroup !== undefined && (
+        <ChoiceSheet
+          visible
+          title={sheetGroup.label ?? sheetGroup.title}
+          note={sheetGroup.note}
+          choices={sheetGroup.options.map(option).filter((o) => !o.hide).map((o) => ({ v: o.v, label: o.label ?? o.v, desc: choiceNote(sheetGroup, o.v) }))}
+          selected={sel[sheetGroup.title] ?? []}
+          multi={sheetGroup.multi === true}
+          swatch={(v) => swatchOf(v, 40)}
+          onToggle={(v) => choose(sheetGroup, v)}
+          onClear={() => clearGroup(sheetGroup)}
+          onClose={() => setSheet(null)}
+        />
+      )}
 
       <View style={[styles.footer, { paddingBottom: Math.max(24, insets.bottom) }]}>
         <Text style={[styles.summary, (saveError !== null || blocked) && styles.summaryError]}>
@@ -364,12 +401,14 @@ type GroupProps = {
   sel: Selection;
   kind: Kind;
   color: Color | null;
+  /** 고른 핏. 그림 칸도 이 핏 그림으로 보여 준다(11/27 "슬림이라고 하면 목 선택에도 슬림이라고 바로바로"). */
+  fit: VisualFit | null;
   ovKey: string;
   pattern: string | null;
   onChoose: (group: AddItemGroup, value: string) => void;
 };
 
-function GroupOptions({ group, art, spec, sel, kind, color, ovKey, pattern, onChoose }: GroupProps) {
+function GroupOptions({ group, art, spec, sel, kind, color, fit, ovKey, pattern, onChoose }: GroupProps) {
   const { width } = useWindowDimensions();
   const chosen = sel[group.title] ?? [];
   const options = group.options.map(option).filter((o) => !o.hide);
@@ -400,8 +439,9 @@ function GroupOptions({ group, art, spec, sel, kind, color, ovKey, pattern, onCh
 
   const tintGroup = spec.groups.find((g) => g.tint);
   const tintSel = tintGroup ? ((sel[tintGroup.title]?.[0] as Color | undefined) ?? null) : null;
-  // 아가일: 다른 칸 그림은 지금 고른 아가일을, 아가일 모양 칸은 보기마다 제 모양을 지금 고른 옷 그림 위에.
-  const argyleNow = argyleFor(art, spec, sel, null);
+  // 핏별 그림이 있으면 그 핏으로(옷장 · 위 '고른 것' 그림과 같게). 없으면 레귤러 그림.
+  const fitName = fit === '슬림' || fit === '오버사이즈' ? fit : null;
+  const fitIcon = (id: string) => (fitName !== null ? art.icons[`${id}@${fitName}`] : undefined) ?? art.icons[id];
 
   if (group.ui === 'grid') {
     const columns = options.length === 5 ? 5 : 4;
@@ -411,12 +451,19 @@ function GroupOptions({ group, art, spec, sel, kind, color, ovKey, pattern, onCh
     return (
       <View style={styles.tileGrid}>
         {options.map((o) => {
-          const layers = o.ag ? art.icons[pickIcon(spec, sel)] : o.icon ? art.icons[o.icon] : undefined;
-          const argyle = o.ag ? argyleFor(art, spec, { ...sel, [PATTERN_SHAPE_GROUP]: [o.v] }, null) : argyleNow;
+          // 보기 그림 = 이 보기를 골랐을 때 옷 그림(지금 고른 기장 · 디테일 등과 조합, 11/27 크롭이면 목 모양 칸도 크롭으로).
+          // 아가일 모양 칸은 보기마다 제 모양을, 다른 칸은 이 보기를 골랐을 때의 아가일 · 결(반팔이면 반팔 소매에 맞춘 것)을.
+          const tileSel = o.ag ? { ...sel, [PATTERN_SHAPE_GROUP]: [o.v] } : o.icon ? { ...sel, [group.title]: [o.v] } : sel;
+          const tileId = o.ag ? pickIcon(spec, sel) : o.icon ? pickIcon(spec, tileSel) : null;
+          const picked = tileId !== null ? fitIcon(tileId) : undefined;
+          const ovName = o.ov ?? (group.nooverlay ? '' : ovKey);
+          // 니트 골지는 하프넥 · 터틀넥 목에도 골지 줄(옷 그림과 같게)
+          const layers = picked && ovName.startsWith('kn|골지|') && picked.ribs?.length ? { ...picked, details: [...picked.details, ...picked.ribs] } : picked;
+          const argyle = argyleFor(art, spec, tileSel, fit);
           // 그림 칸은 지금 고른 색 · 무늬로 칠한다. 짜임 칸은 보기마다 제 결을, 나머지 칸은 지금 고른 결을 덮는다.
-          const ov = o.ov ? art.weaves[o.ov] : group.nooverlay || !ovKey ? null : art.weaves[ovKey];
+          const ov = weaveFor(art, ovName, tileSel, fit);
           // 프린팅 칸은 보기마다 제 프린팅을 지금 고른 프린팅 색으로
-          const pr = o.pr ? art.weaves[o.pr] : undefined;
+          const pr = o.pr ? weaveFor(art, o.pr, tileSel, fit) : null;
           const prColor = (sel[PRINT_COLOR_GROUP]?.[0] as Color | undefined) ?? null;
           // 짜임 칸의 노르딕 보기는 고른 노르딕 색으로, 다른 칸 그림은 지금 고른 노르딕이면 그 색으로
           const ovTint = !tintGroup ? null : o.ov ? (tintGroup.cond?.in?.includes(o.v) ? tintSel : null) : ov ? overlayTint(spec, sel) : null;
@@ -467,6 +514,39 @@ function GroupOptions({ group, art, spec, sel, kind, color, ovKey, pattern, onCh
         );
       })}
     </View>
+  );
+}
+
+// 꾸밈 · 소재 칸: 고른 것(작은 천 견본 + 이름)만 한 줄로. 누르면 시트가 열린다. 이름에 들어 있어 정해진 칸(데님팬츠의 데님 등)은 못 바꾼다.
+function ChoiceField({ group, chosen, swatch, onPress }: {
+  group: AddItemGroup;
+  chosen: readonly string[];
+  swatch: (v: string) => ReactNode;
+  onPress: () => void;
+}) {
+  const picked = group.options.map(option).filter((o) => !o.hide && chosen.includes(o.v));
+  const fixed = group.fixed === true;
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={fixed}
+      accessibilityRole="button"
+      accessibilityLabel={`${group.label ?? group.title} 고르기${picked.length ? `, ${picked.map((o) => o.label ?? o.v).join(', ')} 골랐어요` : ''}`}
+      style={[styles.field, picked.length > 0 && styles.fieldOn]}>
+      {picked.length > 0 ? (
+        <View style={styles.fieldPicked}>
+          {picked.slice(0, 3).map((o) => (
+            <View key={o.v}>{swatch(o.v)}</View>
+          ))}
+          <Text style={styles.fieldValue} numberOfLines={1}>
+            {picked.map((o) => o.label ?? o.v).join(' · ')}
+          </Text>
+        </View>
+      ) : (
+        <Text style={styles.fieldEmpty}>안 골랐어요</Text>
+      )}
+      {!fixed && <Text style={styles.fieldGo}>{picked.length ? '바꾸기 ›' : '고르기 ›'}</Text>}
+    </Pressable>
   );
 }
 
@@ -794,15 +874,45 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     color: colors.textPurple,
   },
-  materialNote: {
-    marginTop: 10,
+  field: {
+    minHeight: 46,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 10,
+    paddingVertical: 8,
+    borderRadius: 12,
     backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: glass.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  fieldOn: {
+    borderColor: colors.purpleLine,
+    borderWidth: 1.5,
+  },
+  fieldPicked: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  fieldValue: {
+    flexShrink: 1,
+    marginLeft: 2,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    color: colors.textPurple,
+  },
+  fieldEmpty: {
+    flex: 1,
     fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  fieldGo: {
+    fontFamily: fonts.bold,
     fontSize: 12,
-    lineHeight: 17,
     color: colors.textPurple,
   },
   shapes: {

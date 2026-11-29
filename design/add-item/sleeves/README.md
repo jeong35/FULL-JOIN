@@ -12,8 +12,9 @@ python3 sleeves_b.py 아우터          # 같은 파일에 더한다(묶음마�
 python3 dresses_build.py             # 원피스·점프수트(상의 그림을 읽으므로 상의 다음에)
 python3 motifs_build.py              # 노르딕 니트 · 레터링 결 → ../source/motifs_b.json(상의 다음에)
 python3 crop_build.py                # 크롭 그림(셔츠·블라우스·후드·트레이닝 상의·카디건·후드집업·베스트·민소매, 핏별) → ../source/crop_b.json(상의 다음에)
-python3 argyle_build.py              # 무늬 아가일(니트·카디건·베스트, 크롭 포함, 핏별) → ../source/argyle_b.json(crop_build 다음에)
 python3 halfzip_build.py             # 하프넥 고침 · 하프집업 목 → ../source/halfzip_b.json(상의 다음에)
+python3 halfknit_build.py            # 반팔 니트(목 모양 · 크롭 · 목 끈 · 하프집업, 핏별) + 반팔 짜임 결 → ../source/halfknit_b.json(motifs · crop · halfzip 다음에)
+python3 argyle_build.py              # 무늬 아가일(니트·카디건·베스트, 크롭 · 반팔 니트 포함, 핏별) → ../source/argyle_b.json(crop_build · halfknit_build 다음에)
 cd .. && python3 gen_add_item.py      # → mobile/src/data/wardrobeArt.ts, design/kind-icons/icons_v13.json
 cd ../kind-icons && python3 gen_ts.py icons_v13.json ../../mobile/src/data/kindIcons.ts
 ```
@@ -38,8 +39,19 @@ cd ../kind-icons && python3 gen_ts.py icons_v13.json ../../mobile/src/data/kindI
   밑단 시보리가 있던 옷은 크롭 밑단에도 긋고, 밑단에 걸린 주머니는 빼고 지퍼 · 여밈은 밑단까지. 민소매는 끈 크롭(i49) 높이 + 밑단 띠.
   블라우스 허리 끈은 밑단 조임으로(띠를 밑단 몸판 폭에 맞추고 끈 가닥은 짧게, "블라우스 크롭은 밑단에 맞추자").
   gen_add_item.py가 기장 '크롭' 보기 · 셔츠 · 블라우스 카라 × 기장 × 디테일 조합 · 슬리브리스 민소매|크롭에 달고, 베스트엔 기장 칸을 더한다.
+- `tidy.py` — 선 정리(11/27): gen_add_item.py가 B안 그림(핏별 · 크롭 · 하프집업 · v12 핏별)을 앱 데이터로 쓸 때 거친다.
+  소매 재봉선 · 디테일 선이 윤곽선 위로 겹치는 부분(오버사이즈 · 슬림 · 크롭에서 두 줄 · 다른 색으로 보이던 것)을 지우고,
+  원숄더 띠 끝 바깥으로 솟은 뿔을 자르고, 니트 오프숄더 · 원숄더 목 띠 골지 줄을 원래 방향으로, 크롭 오버사이즈 옆 가는 조각을 뗀다.
+- `angora.py` — 짜임 '앙고라'(11/27, 니트 · 카디건, 시안 C "더 보송"): gen_add_item.py가 부른다. 털 결은 핏별 결('kn|앙고라|같이' ·
+  'cd|앙고라|같이', z = 두 색 털)로, 윤곽선 밖 짧은 털은 그림마다 'fuzz' 층으로. 털 자리는 격자점으로 정해서 윤곽이 같은 부분은
+  목 모양이 달라도 같은 털이 나온다(앱 데이터에서 겹쳐 저장돼 크기가 덜 늘어남).
 - `halfzip_build.py` — 하프넥 고침(목이 가슴으로 처지지 않게 몸판 목선에 맞춰 낮게 서는 통) · 하프집업(11/27): 목이 접혀 어깨에 눕고
   안쪽 가장자리(지퍼, 연한 점선 zips)가 V로 내려와 같은 색 손잡이에서 만남. 반소매티 · 긴소매티 · 니트(+크롭) · 맨투맨, 핏별.
+- `halfknit_build.py` — 반팔 니트(11/29, "니트에 소매 긴팔 반팔을 둬야 할 것 같아요", 시안 가 · 나 · 다 중 다): 니트 그림의 몸판 · 목은 그대로,
+  소매만 반소매티(같은 목 모양 · 기장 · 핏) 소매로 바꿔 어깨 재봉선 꼭대기에 맞춰 단다(소맷부리 선 · 재봉선도 같이). 그림 id = 니트 그림 + 'h'.
+  짜임 결도 반팔용('kn|짜임|같이|반팔'): 골지 · 꽈배기는 긴 소매 위 결을 반팔 소매 방향으로 돌려 옮기고, 노르딕은 반팔 윤곽으로 다시 자른다.
+  gen_add_item.py가 니트 '소매' 칸(긴팔 · 반팔)과 조합(목 모양 × 기장 × 디테일 × 소매)을 달고, 앙고라 반팔 털 결을 만든다.
+  앱(wardrobeLook.ts weaveFor · argyleFor)은 반팔을 고르면 '|반팔' 결 · 아가일을 먼저 찾는다.
 - 슬림 몸통 선(11/27, sleeves_b.py `SLIM_STYLES` · `tee_profile`): 여성 폴로 도식을 보고 두 가지를 만들어 종류별로 골랐다.
   - 1번(베스트): 어깨 끝에서 거의 곧게 떨어지다 가슴 아래에서 휘어 허리(어깨~밑단 64%)에서 가장 좁고,
     밑단은 어깨 폭의 1.05. 기장 그대로.

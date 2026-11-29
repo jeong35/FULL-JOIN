@@ -6,6 +6,7 @@
   icons.json   시안 그림 399개(11/19 후드 코트 24개 고침: 후드가 목 바로 아래에서 만나고 단추가 위부터 내려옴)
   weaves.json  짜임·털 결 19개(니트·카디건 골지·꽈배기·아가일, 퍼 결) — 짜임 아가일은 11/27부터 안 씀(무늬 아가일로)
   argyle_b.json  무늬 아가일(니트·카디건·베스트, 핏별, sleeves/argyle_build.py가 만듦) → argyles
+  halfknit_b.json  반팔 니트 그림(니트 그림 id + 'h', 핏별) · 반팔 짜임 결(sleeves/halfknit_build.py가 만듦)
   crop_b.json  크롭 그림(셔츠·블라우스·후드·트레이닝 상의·카디건·후드집업·베스트·민소매, 핏별, sleeves/crop_build.py가 만듦)
   specs.json   종류 61개의 고르는 칸(색·핏·목 모양·기장·소재·무늬·계절 …)과 조합 그림
   mdesc.json   소재 설명
@@ -33,9 +34,13 @@ SRC = os.path.join(os.path.dirname(__file__), 'source')
 J = lambda f: json.load(open(os.path.join(SRC, f), encoding='utf-8'))
 ICONS, WEAVES, SPECS, MDESC = J('icons.json'), J('weaves.json'), J('specs.json'), J('mdesc.json')
 ORIG_ICONS = dict(ICONS)   # 크기 배율은 B안 전 그림으로 계산한다(소매만 바뀌어도 배율이 그대로이게).
+B_IDS = set()     # B안 그림 id(선 정리 대상 — 아래 TIDY)
 for _f, _d in (('icons_b.json', ICONS), ('weaves_b.json', WEAVES), ('motifs_b.json', WEAVES)):
     if os.path.exists(os.path.join(SRC, _f)):
-        _d.update(J(_f))
+        _new = J(_f)
+        _d.update(_new)
+        if _f == 'icons_b.json':
+            B_IDS |= set(_new)
 EXTRA = J('extra_icons.json')
 # 보기 이름 바꾸기(11/23 은재 님): 퍼자켓 '큰 칼라'는 내려놓은 후드처럼 보여서 '후드'로(서버 칼라 목록에 이미 있는 값).
 RENAME = {('퍼자켓', '칼라', '큰 칼라'): '후드'}
@@ -100,11 +105,15 @@ PRINTS = ('레터링', '작은 로고')
 PRINT_COLORS = ('화이트', '블랙', '그레이', '아이보리', '베이지', '브라운', '네이비', '스카이블루', '레드', '핑크', '그린', '옐로우')
 _O = lambda v, icon='', ov='', pr='', ag='': {'v': v, 'label': v, 'icon': icon, 'def': False, 'on': False, 'new': bool(icon), 'iconColor': '',
                                                'iconPat': '', 'iconOv': ov, 'iconPr': pr, 'iconAg': ag}
+# 앙고라(퍼) 니트(11/27 은재 님 "퍼 니트 없나? 앙고라 퍼니트", 시안 C "더 보송", 짜임 칸에): 짜임 '앙고라' — 니트 · 카디건.
+# 털 결은 결(weaves 'kn|앙고라|같이' · 'cd|앙고라|같이', 핏별, z 표시 = 두 색 털)로, 윤곽선 밖 털은 그림마다 'fuzz' 층으로(아래 icons_out).
+# 서버 details 짜임에도 '앙고라'(src/fulljoin/catalog.ts).
+ANGORA = '앙고라'
 for _s in SPECS:
     for _g in _s['groups']:
         if _g.get('weave') and _g['title'] == '짜임':
             _icon = next((o['icon'] for o in _g['options'] if o['icon']), _s['baseIcon'])
-            _g['options'] += [_O(v, _icon, f"{_g['weave']}|{v}|같이") for v in NORDIC]
+            _g['options'] += [_O(v, _icon, f"{_g['weave']}|{v}|같이") for v in NORDIC + (ANGORA,)]
             # 노르딕 무늬 색(11/23 "노르딕도 하게 하면 좋죠"): 노르딕을 고르면 나온다. 안 고르면 옷 색에서 뽑은 안쪽 선 색.
             _j = _s['groups'].index(_g) + 1
             if _j < len(_s['groups']) and _s['groups'][_j]['title'] == '팔':
@@ -167,6 +176,7 @@ _HZ = J('halfzip_b.json') if os.path.exists(os.path.join(SRC, 'halfzip_b.json'))
 ICONS.update(_HZ['neck'])
 HALFZIP = _HZ['zip']
 ICONS.update(HALFZIP)
+B_IDS |= set(_HZ['neck']) | set(HALFZIP)
 HALFZIP_GRAFT = {'맨투맨': {'기본': 'i95z', '크롭': 'i96z'}}
 for _s in SPECS:
     for _g in _s['groups']:
@@ -200,6 +210,7 @@ for _s in SPECS:
 # - 슬리브리스: 어깨 × 기장 조합에 '민소매|크롭'(끈 · 끈 없음 크롭은 원래 있음).
 CROP = J('crop_b.json') if os.path.exists(os.path.join(SRC, 'crop_b.json')) else {}
 ICONS.update(CROP)
+B_IDS |= set(CROP)
 if CROP:
     # 그림을 달기 전에 복사해 둔다(후드 칸에 후드 크롭 그림을 단 뒤 복사하면 베스트 크롭이 후드 그림이 됨)
     _len = json.loads(json.dumps(next(g for g in next(s for s in SPECS if s['name'] == '후드')['groups'] if g['title'] == '기장')))
@@ -236,6 +247,34 @@ if CROP:
                     _made.append(f'카라 × 크롭 {len(_m)}')
         if _made:
             print(f"크롭: {_s['name']}({_s['slot']}) {' · '.join(_made)}")
+# 반팔 니트(11/27 은재 님 "니트에 소매 긴팔 반팔을 둬야 할 것 같아요", 시안 다 "다가 제일 나아 보임"):
+# 니트 몸판 · 목은 그대로, 소매만 반소매티 소매로 바꾼 그림(sleeves/halfknit_build.py → source/halfknit_b.json, 니트 그림 id + 'h', 핏별).
+# - 니트에 '소매' 칸(긴팔 · 반팔)을 목 모양 다음에 넣는다. 서버 details '소매'(끈 · 민소매 · 반팔 · 긴팔)는 원피스와 같이 쓴다.
+# - 조합: 목 모양 × 기장 × 디테일 조합 그림마다 '…|반팔' → 반팔 그림(긴팔이나 안 고름은 원래 조합 그대로).
+# - 짜임 결도 반팔용('kn|골지|같이|반팔' …, 앙고라는 아래 icons_out에서) — 앱은 반팔을 고르면 '|반팔' 결을 먼저 찾는다.
+SLEEVE_SHORT = '반팔'
+_HK = J('halfknit_b.json') if os.path.exists(os.path.join(SRC, 'halfknit_b.json')) else {'icons': {}, 'weaves': {}}
+ICONS.update(_HK['icons'])
+B_IDS |= set(_HK['icons'])
+WEAVES.update(_HK['weaves'])
+if _HK['icons']:
+    _s = next(s for s in SPECS if s['name'] == '니트')
+    _gs = {g['title']: g for g in _s['groups']}
+    _c = next(c for c in _s['combos'] if c['keys'] == ['목 모양', '기장', '디테일'])
+    _g = json.loads(json.dumps(_gs['기장']))
+    _g.update(title='소매', note='안 고르면 긴팔', options=[dict(_O('긴팔', _s['baseIcon']), new=False, **{'def': True, 'on': True}),
+                                                       _O(SLEEVE_SHORT, _s['baseIcon'] + 'h')])
+    _s['groups'].insert(_s['groups'].index(_gs['목 모양']) + 1, _g)
+    _m = {f'{k}|{SLEEVE_SHORT}': v + 'h' for k, v in _c['map'].items() if v + 'h' in _HK['icons']}
+    # 조합 그림이 없는 고름(터틀넥 + 목 끈 등 — 긴팔은 마지막 칸 그림 '라운드 목 끈'을 보임)도 반팔로: 칸 그림마다 '보기|반팔'.
+    # 칸 순서대로 넣어서 긴팔과 같은 그림의 반팔이 나오고, 위 조합(목 모양 × 기장 × 디테일 × 소매)이 있으면 그게 이긴다.
+    for _t in ('목 모양', '기장', '디테일'):
+        _one = {f"{o['v']}|{SLEEVE_SHORT}": o['icon'] + 'h' for o in _gs[_t]['options']
+                if o['icon'] and not o['def'] and o['icon'] + 'h' in _HK['icons']}
+        if _one:
+            _s['combos'].append({'keys': [_t, '소매'], 'map': _one})
+    _s['combos'].append({'keys': ['목 모양', '기장', '디테일', '소매'], 'map': _m})
+    print(f"반팔 니트: 소매 칸 · 조합 {len(_m)}/{len(_c['map'])} · 결 {len(_HK['weaves'])}")
 # 모자·벨트: 시안에 화면이 없어서 니트 화면의 색 · 소재 · 무늬 · 계절 칸을 빌려 만든다(처음 값은 비움). 그림 id는 x_ + 종류.
 _knit = next(s for s in SPECS if s['name'] == '니트')
 
@@ -299,6 +338,12 @@ for s in SPECS:
                 o['label'] = '천'
 for slot, notes in SLOT_MDESC.items():
     MDESC.update({f'{slot}|{k}': v for k, v in notes.items()})
+# 11/27: 옷도 '데님 · 니트 · 퍼는 그림이 바뀌어요'가 실제와 안 맞았다(반소매티에서 니트를 골라도 그림은 그대로).
+# 소재로 그림이 바뀌는 건 퍼 결이 있는 종류(코트 등 furov)의 '퍼'뿐 → 그 종류만 '퍼는 그림이 바뀌어요', 나머지는 안내를 뺀다.
+for s in SPECS:
+    for g in s['groups']:
+        if g['title'] == '소재' and '그림이 바뀌어요' in (g.get('note') or ''):
+            g['note'] = '퍼는 그림이 바뀌어요' if s.get('furov') else ''
 
 # 11/27: 계절을 안 고르면 '사계절'이 아니라 옷 종류 기온표로 판단한다(코디 탭 '추울 수도·더울 수도'). 안내를 실제 동작에 맞춘다.
 for s in SPECS:
@@ -385,7 +430,8 @@ def P(d):
     return pidx[d]
 
 
-LAYERS = ('shapes', 'shade', 'details', 'seams', 'tops', 'inner', 'lining', 'metals', 'tex', 'plain', 'straps', 'chains', 'weave', 'ribs', 'zips')
+LAYERS = ('shapes', 'shade', 'details', 'seams', 'tops', 'inner', 'lining', 'metals', 'tex', 'plain', 'straps', 'chains', 'weave', 'ribs', 'zips',
+          'fuzz')
 # B안 핏별 그림 중 지금 앱 기본 그림(v12)의 슬림·오버사이즈: 첫 화면 묶음(kindIcons.ts)이 커지지 않게 여기(wardrobeArt)에
 # 'v12:종류@핏'으로 넣는다(wardrobeLook.ts lookFor가 핏을 보고 고른다).
 FITS_B = os.path.join(ROOT, 'design/kind-icons/fits_b.json')
@@ -410,9 +456,33 @@ for s in SPECS:
         used |= set(c['map'].values())
 FIT_NAMES = ('슬림', '오버사이즈')
 fit_ids = [f'{i}@{f}' for i in sorted(used) for f in FIT_NAMES if f'{i}@{f}' in ICONS] + sorted(k for k in ICONS if k.startswith('v12:'))
+# 선 정리(11/27 은재 님 "니트 오버사이즈 선들이 깔끔하지 못하고요", "반소매티도 구분선 색이 다르고 깨져 있는데 … 전부! B안"):
+# 핏별 · 크롭은 소매와 몸판이 떨어지거나 잘려서 소매 재봉선이 윤곽선 위를 지나가 두 줄(진한 윤곽 + 연한 재봉선)로 보였다.
+# B안 그림(icons_b · 하프넥/하프집업 · 크롭 · 지금 앱 그림 핏별 v12:종류@핏)의 재봉선 · 디테일 선에서 윤곽선 위 부분만 지운다(sleeves/tidy.py).
+# 같이: 원숄더 띠 끝 바깥으로 솟은 뿔 자르기, 니트 오프숄더 · 원숄더 목 띠 골지 줄 방향을 원래 시안 그림대로.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sleeves'))
+from tidy import tidy  # noqa: E402
+import angora as _angora  # noqa: E402
+# 앙고라 털 결(핏별)과 가장자리 털을 넣을 그림(짜임 칸이 있는 니트 · 카디건 화면에서 고를 수 있는 그림 전부)
+for _pre, _base in (('kn', 'i67'), ('cd', 'i99')):
+    for _fit in ('', '@슬림', '@오버사이즈'):
+        if _base + _fit in ICONS:
+            WEAVES[f'{_pre}|{ANGORA}|같이{_fit}'] = {'t': _angora.wisps(ICONS[_base + _fit], _pre + _fit), 'z': 1}
+        if _base + 'h' + _fit in ICONS:   # 반팔 니트
+            WEAVES[f'{_pre}|{ANGORA}|같이|{SLEEVE_SHORT}{_fit}'] = {'t': _angora.wisps(ICONS[_base + 'h' + _fit], f'{_pre}|{SLEEVE_SHORT}{_fit}'), 'z': 1}
+FUZZ_IDS = set()
+for _s in SPECS:
+    if any(g.get('weave') for g in _s['groups']):
+        FUZZ_IDS.add(_s['baseIcon'])
+        for _g in _s['groups']:
+            FUZZ_IDS |= {o['icon'] for o in _g['options'] if o['icon']}
+        for _c in _s.get('combos', []):
+            FUZZ_IDS |= set(_c['map'].values())
 icons_out = {}
 for iid in sorted(used, key=lambda x: (x.startswith('x_'), int(x[1:]) if x[1:].isdigit() else 0, x)) + fit_ids:
-    ic = ICONS[iid]
+    ic = tidy(ICONS[iid], ORIG_ICONS.get(iid.split('@')[0])) if iid in B_IDS or iid.startswith('v12:') else ICONS[iid]
+    if iid.split('@')[0] in FUZZ_IDS:
+        ic = dict(ic, fuzz=_angora.edge_hairs(ic, iid))
     o = {}
     for k in LAYERS:
         if ic.get(k):
@@ -424,7 +494,8 @@ for iid in sorted(used, key=lambda x: (x.startswith('x_'), int(x[1:]) if x[1:].i
     if ic.get('sheer'):
         o['sheer'] = ic['sheer']
     icons_out[iid] = o
-weaves_out = {k: ([P(d) for d in v] if isinstance(v, list) else {'t': [P(d) for d in v['t']]}) for k, v in WEAVES.items()}
+weaves_out = {k: ([P(d) for d in v] if isinstance(v, list) else dict({'t': [P(d) for d in v['t']]}, **({'z': 1} if v.get('z') else {})))
+              for k, v in WEAVES.items()}
 argyles_out = {k: dict({'f': [P(d) for d in v['f']], 'l': [P(d) for d in v['l']]}, **({'s': 1} if v.get('s') else {}))
                for k, v in ARGYLE.items()}
 
@@ -538,7 +609,7 @@ open(out, 'w', encoding='utf-8').write('\n'.join(ts))
 
 # ── 옷 종류 그림 v13: v12 48종 + 새 종류 기본 그림(크기 맞춤) ──
 v13 = dict(V12)
-v13.update(V12_BASE_B)
+v13.update({k: tidy(v) for k, v in V12_BASE_B.items()})   # 첫 화면 그림 중 B안으로 바뀐 것(반소매티 등)도 선 정리
 for kind, f in SIZE_FIX.items():
     if kind in v13 and kind not in NEW_LIKE:
         v13[kind] = dict(v13[kind], transform=fix_t(v13[kind].get('transform'), f))
@@ -553,5 +624,8 @@ for kind in NEW_LIKE:
     v13[kind] = ic
 for name in ('모자', '벨트'):
     v13[name] = dict(EXTRA[name])
+# 첫 화면 그림(v12) 전부 선 정리(11/27 "그냥 모든 옷 구분선 깨진 거 없는지"): 트레이닝 상의 · 무스탕 · 데님재킷 · 니트 · 레더재킷 · 점퍼 ·
+# 숏패딩 · 맨투맨 등 몇 종류의 소매 재봉선 끝이 소맷부리 윤곽선 위로 겹쳐 있었다. 핏별 그림(variants)도 같이.
+v13 = {k: dict(tidy(v), **({'variants': {f: tidy(vv) for f, vv in v['variants'].items()}} if v.get('variants') else {})) for k, v in v13.items()}
 json.dump(v13, open(os.path.join(ROOT, 'design/kind-icons/icons_v13.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 print(f'wardrobeArt.ts {os.path.getsize(out) // 1024}KB · 그림 {len(icons_out)} · 선 {len(paths)} · 종류 {len(specs_out)} · v13 {len(v13)}종')
