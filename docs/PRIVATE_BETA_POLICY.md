@@ -4,11 +4,11 @@
 
 ## 현재 목표와 범위
 
-오딧은 소수의 지인에게 초대해 검증하는 Private Beta를 목표로 한다. 홈 피드, 옷장·사진 일괄 등록, 비교 근거, 오늘의 룩, Action Chatbot, 반복 알림, 이벤트, 관리자 대시보드와 안정성 개선은 현재 범위다. 정식 소셜 로그인, 일반 회원가입, 계정 자동 이전·정식 삭제 UI, 사진별 영구 채팅 기록, 스토어 출시는 후속 출시 체크리스트다. 후속 항목이 미완료라는 이유만으로 독립적인 제품 기능을 막지 않는다.
+오딧은 소수의 지인에게 시연·검증하는 Private Beta를 목표로 한다. 홈 피드, 옷장·사진 일괄 등록, 비교 근거, 오늘의 룩, Action Chatbot, 반복 알림, 이벤트, 관리자 대시보드와 안정성 개선은 현재 범위다. 별도 회원가입 화면 없이 기존 닉네임+PIN 로그인에서 제한적인 자동 가입을 지원한다. 정식 소셜 로그인, 공개 회원가입 UX, 계정 자동 이전·정식 삭제 UI, 사진별 영구 채팅 기록, 스토어 출시는 후속 출시 체크리스트다. 후속 항목이 미완료라는 이유만으로 독립적인 제품 기능을 막지 않는다.
 
 ## 최소 보안선
 
-- 팀이 사전에 생성한 베타 계정만 로그인할 수 있다. 화면은 닉네임+4자리 PIN을 유지한다.
+- 화면은 닉네임+4자리 PIN을 유지한다. 기존 계정은 기존 PIN을 검증하고, 미등록 닉네임은 `BETA_SIGNUP_ENABLED=true`인 시연 환경에서만 자동 생성한다. 기본값은 `false`다.
 - PIN은 `beta_accounts`의 bcrypt hash로만 보관하고 5회 실패 시 15분 잠근다. PIN을 Supabase Auth 비밀번호로 사용하지 않는다.
 - 서버는 성공한 PIN 검증 뒤 일회성 Auth link를 내부 교환해 Supabase access/refresh token을 발급한다.
 - 사용자 API는 검증된 JWT `sub`를 유일한 사용자 ID로 사용한다. body/query의 `user_id`는 반드시 `sub`와 같아야 한다.
@@ -19,9 +19,11 @@
 
 ## 인증 구현 경계
 
-`POST /beta-auth/login`만 비인증 공개 사용자 endpoint다. 팀 provisioning은 `scripts/provision-beta-account.mjs`를 service-role 환경에서 실행한다. 모바일은 발급 세션을 저장하고 모든 사용자 API에 Bearer token을 붙이며 만료 전에 refresh한다. Edge Function은 gateway의 `verify_jwt=false` 설정에 의존해 인증을 생략하지 않고, `auth.getUser(token)`으로 서명·유효성을 검증한 뒤 요청 ID를 대조한다. 이는 공개 health/analyze route와 사용자 route를 한 Function에 둔 현재 구조 때문이다.
+`POST /beta-auth/login`만 비인증 공개 사용자 endpoint다. 자동 가입과 운영자용 `scripts/provision-beta-account.mjs`는 같은 내부 Auth credential 생성 규칙을 사용하며, 각각 제한형 `provision_beta_signup_account`와 운영자용 `provision_beta_account` RPC로 계정을 연결한다. 자동 가입은 환경변수 기반의 영속 network/nickname rate limit, 전체 계정 상한, DB transaction lock, `beta_accounts.nickname_normalized` unique 제약, 실패 Auth 사용자 정리를 적용한다. 모바일은 발급 세션을 저장하고 모든 사용자 API에 Bearer token을 붙이며 만료 전에 refresh한다. Edge Function은 gateway의 `verify_jwt=false` 설정에 의존해 인증을 생략하지 않고, `auth.getUser(token)`으로 서명·유효성을 검증한 뒤 요청 ID를 대조한다. 이는 공개 health/analyze route와 사용자 route를 한 Function에 둔 현재 구조 때문이다.
 
 Provisioning 예시(값은 shell history와 저장소에 남기지 않는다): `SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/provision-beta-account.mjs <닉네임> <4자리PIN>`. 운영자는 전달 대상과 Auth UUID만 별도 접근 제한 기록에 남긴다.
+
+시연 환경 기본 제한은 `BETA_AUTH_NETWORK_LIMIT=300`, `BETA_AUTH_NICKNAME_LIMIT=10`, `BETA_SIGNUP_NETWORK_LIMIT=100`, `BETA_SIGNUP_TOTAL_LIMIT=200`이다. window와 차단 시간 기본값은 인증 900초, 가입 3600초이며 각각 `BETA_AUTH_WINDOW_SECONDS`, `BETA_AUTH_BLOCK_SECONDS`, `BETA_SIGNUP_WINDOW_SECONDS`, `BETA_SIGNUP_BLOCK_SECONDS`로 조정한다. 자동 가입을 종료할 때는 API Secret의 `BETA_SIGNUP_ENABLED=false`만 적용하면 기존 로그인은 유지된다.
 
 사진별 채팅 기록은 `CHAT_HISTORY_ENABLED=true`이고 별도 migration이 승인된 환경에서만 사용할 수 있다. 기본 Private Beta에서는 `history_persisted=false`, `/chat/history`는 501을 반환하며 일반 상담·Action은 계속 동작한다. 실제 DDL은 `docs/deferred-migrations/`에 보관하고, staging의 과거 migration history와 충돌하지 않도록 active 경로의 같은 버전 파일은 no-op으로 유지한다.
 

@@ -4,7 +4,7 @@
 
 ## 선택한 최소 인증 방식
 
-팀이 베타 계정을 사전 생성한다. `scripts/provision-beta-account.mjs`가 무작위 내부 이메일·비밀번호의 Supabase Auth 사용자를 만들고 PIN bcrypt hash만 `beta_accounts`에 연결한다. 로그인 endpoint는 5회/15분 제한으로 PIN을 검증한 뒤 일회성 magic-link token을 서버 내부에서 교환해 access/refresh session을 반환한다. 공개 가입·이메일 UI·소셜 로그인은 만들지 않는다.
+운영자는 `scripts/provision-beta-account.mjs`로 계정을 사전 생성할 수 있고, 시연 환경에서는 `BETA_SIGNUP_ENABLED=true`일 때 같은 발급 로직을 로그인 endpoint가 자동 수행한다. 무작위 내부 이메일·비밀번호의 Supabase Auth 사용자를 만들고 PIN bcrypt hash만 `beta_accounts`에 연결한다. 기존 계정은 5회 실패 시 15분 잠금 정책으로 PIN을 검증하고, 로그인 경계 전체에는 별도 영속 rate limit을 적용한다. 검증 뒤 일회성 magic-link token을 서버 내부에서 교환해 access/refresh session을 반환한다. 별도 가입·이메일 UI·소셜 로그인은 만들지 않는다.
 
 기존 `u-...` 데이터는 보존하지만 Auth UUID로 자동 연결하지 않는다. 소유권을 안전하게 확인할 수 있는 운영 절차가 합의되기 전에는 신규 베타 계정은 빈 데이터로 시작한다.
 

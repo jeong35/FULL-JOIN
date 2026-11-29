@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const target = process.env.FULL_JOIN_INTEGRATION_TARGET ?? "local";
+const expectAutoSignup = process.env.FULL_JOIN_EXPECT_AUTO_SIGNUP === "true";
 
 function environment() {
   if (target === "staging") {
@@ -42,10 +43,10 @@ const notificationUrl = `${apiUrl}/functions/v1/notifications`;
 const pushEndpoint = `https://fcm.googleapis.com/fcm/send/private-beta-${suffix}`;
 const accounts = [];
 
-async function api(path, { token, body, method = "GET" } = {}) {
+async function api(path, { token, body, method = "GET", headers = {} } = {}) {
   const response = await fetch(`${functionUrl}${path}`, {
     method,
-    headers: { apikey: anonKey, ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: { apikey: anonKey, ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: response.status, body: await response.json().catch(() => null) };
@@ -75,7 +76,30 @@ try {
   const attacker = await provision("공격", "7319");
   const lockedAccount = await provision("잠금", "2580");
   const concurrentAccount = await provision("동시", "8642");
-  assert.equal((await api("/beta-auth/login", { method: "POST", body: { nickname: `미등록${suffix.slice(0, 2)}`, pin: "1111" } })).status, 401);
+  if (!expectAutoSignup) {
+    assert.equal((await api("/beta-auth/login", { method: "POST", body: { nickname: `미등록${suffix.slice(0, 2)}`, pin: "1111" } })).status, 401);
+  } else {
+    const nickname = `신규${suffix.slice(0, 4)}`;
+    const signup = await api("/beta-auth/login", { method: "POST", body: { nickname, pin: "1357" } });
+    assert.equal(signup.status, 200);
+    assert.equal(signup.body.account_created, true);
+    assert.equal(signup.body.returning, false);
+    accounts.push(signup.body.user.id);
+    const relogin = await api("/beta-auth/login", { method: "POST", body: { nickname, pin: "1357" } });
+    assert.equal(relogin.status, 200);
+    assert.equal(relogin.body.account_created, false);
+    assert.equal(relogin.body.user.id, signup.body.user.id);
+    assert.equal((await api("/beta-auth/login", { method: "POST", body: { nickname, pin: "2468" } })).status, 401);
+
+    const raceNickname = `동시가입${suffix.slice(0, 2)}`;
+    const raced = await Promise.all(Array.from({ length: 2 }, () => api("/beta-auth/login", {
+      method: "POST", body: { nickname: raceNickname, pin: "9753" },
+    })));
+    assert.ok(raced.every((result) => result.status === 200));
+    assert.equal(new Set(raced.map((result) => result.body.user.id)).size, 1);
+    assert.equal(raced.filter((result) => result.body.account_created === true).length, 1);
+    accounts.push(raced[0].body.user.id);
+  }
   const invalid = await api("/beta-auth/login", { method: "POST", body: { nickname: owner.nickname, pin: "0000" } });
   assert.equal(invalid.status, 401);
 
@@ -193,7 +217,7 @@ try {
   assert.equal((await sessionClient.auth.signOut({ scope: "global" })).error, null);
   const afterLogout = await sessionClient.auth.refreshSession({ refresh_token: refreshed.session.refresh_token });
   assert.notEqual(afterLogout.error, null);
-  console.log(`Private Beta ${target} integration passed: provisioning, login, lock/unlock, concurrent failures, refresh/logout, A/B isolation, wardrobe, events, and notification schedule/cancel ownership.`);
+  console.log(`Private Beta ${target} integration passed: provisioning, ${expectAutoSignup ? "auto-signup, " : "signup-disabled, "}login, lock/unlock, concurrent failures, refresh/logout, A/B isolation, wardrobe, events, and notification schedule/cancel ownership.`);
 } finally {
   await admin.from("notification_schedules").delete().in("user_id", accounts);
   await admin.from("notification_subscriptions").delete().in("user_id", accounts);

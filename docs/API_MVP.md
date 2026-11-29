@@ -4,7 +4,9 @@
 
 ## Private Beta 로그인
 
-`POST /beta-auth/login`은 팀이 사전 provisioning한 계정의 `{nickname, pin}`을 검증한다. 성공하면 `{user, session, returning, styles}`를 반환한다. PIN은 Auth 비밀번호가 아니며 응답·로그·이벤트에 남기지 않는다. 실패와 잠금은 모두 `401 invalid_credentials`로 동일하게 응답한다. 이후 사용자 API는 Bearer access token을 보내며 refresh token은 Supabase Auth 공개 endpoint에서 회전한다.
+`POST /beta-auth/login`은 `{nickname, pin}`을 검증한다. 기존 닉네임은 기존 bcrypt PIN 검증과 5회 실패·15분 잠금을 그대로 적용한다. 미등록 닉네임은 서버의 `BETA_SIGNUP_ENABLED=true`일 때만 Auth 사용자와 `beta_accounts` 행을 원자적으로 연결해 자동 가입하며, 기본값 `false`에서는 기존 계정 로그인만 허용한다. 성공하면 `{user, session, returning, account_created, styles}`를 반환한다. `account_created`는 이번 요청에서 신규 계정이 만들어졌는지를 뜻한다. PIN은 Auth 비밀번호가 아니며 응답·로그·이벤트에 남기지 않는다. 잘못된 PIN·잠금·가입 비활성화는 모두 `401 invalid_credentials`, 서버 rate limit은 `429 rate_limited`다. 이후 사용자 API는 Bearer access token을 보내며 refresh token은 Supabase Auth 공개 endpoint에서 회전한다.
+
+공개 로그인 경계는 서버-peppered network/nickname digest로 영속 rate limit을 적용한다. 시연 기본값은 network당 15분 300회, nickname당 15분 10회이며, 자동 가입은 network당 1시간 100회와 전체 200계정으로 추가 제한한다. 제한값과 window는 `BETA_AUTH_*`, `BETA_SIGNUP_*` 서버 환경변수로 조정할 수 있다. 네트워크 키는 Supabase Cloudflare 경계의 유효한 `cf-connecting-ip`만 사용하고 클라이언트가 넣을 수 있는 `x-forwarded-for`는 신뢰하지 않는다. 원시 IP·닉네임·PIN은 rate-limit 테이블이나 로그에 저장하지 않는다. 동시 가입은 DB transaction lock과 `beta_accounts.nickname_normalized` unique 제약을 정본으로 삼으며, 경쟁에서 진 Auth 사용자를 삭제한 뒤 승자 계정의 원래 PIN만 검증한다.
 
 이 문서는 `docs/SPEC.md` 5절을 구현할 때 필요한 호출 예시와 현재 데모 제한을 기록한다. 제품 판정의 정본은 `docs/SPEC.md`다.
 

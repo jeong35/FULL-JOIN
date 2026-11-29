@@ -5,7 +5,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { GlassView } from '@/components/GlassView';
 import { DetailHeader, PrimaryButton } from '@/components/ui';
-import { betaLogin, errorMessage } from '@/data/api';
+import { betaLogin, errorCode, errorMessage } from '@/data/api';
 import { track } from '@/data/events';
 import { NICKNAME_MAX, loginWithBetaSession, nicknameProblem, pinProblem } from '@/data/session';
 import { colors, fonts, layout } from '@/theme';
@@ -54,12 +54,13 @@ export default function LoginScreen() {
         returning: result.returning,
         styles: result.styles,
       });
-      track('login_success', { returning: result.returning });
+      track('login_success', { returning: result.returning, account_created: result.account_created });
       router.replace(result.returning ? '/' : '/onboarding/taste');
     } catch (error) {
       const message = errorMessage(error);
-      track('login_failed', { error_code: 'invalid_credentials', latency_ms: Date.now() - startedAt });
-      track('error_shown', { screen: 'login', error_code: 'invalid_credentials' });
+      const code = errorCode(error);
+      track('login_failed', { error_code: code, latency_ms: Date.now() - startedAt });
+      track('error_shown', { screen: 'login', error_code: code });
       setTried(true);
       // 동일한 문구로 존재 여부와 잠금 상태를 노출하지 않는다.
       alert(message);
@@ -73,7 +74,7 @@ export default function LoginScreen() {
       <DetailHeader title="오딧 시작하기" onBack={() => (router.canGoBack() ? router.back() : router.replace('/onboarding'))} />
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView style={styles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          <Text style={styles.lead}>닉네임과 숫자 4자리를 정해 주세요.</Text>
+          <Text style={styles.lead}>닉네임과 숫자 4자리를 입력해 주세요.</Text>
 
           <Text style={styles.label}>닉네임</Text>
           <GlassView radius={14} style={styles.inputBox}>
@@ -126,8 +127,8 @@ export default function LoginScreen() {
           {tried && pinError !== null && <Text style={styles.error}>{pinError}</Text>}
 
           <View style={styles.notes}>
-            <Text style={styles.note}>· 베타 테스트용으로 전달받은 닉네임과 숫자를 입력해 주세요.</Text>
-            <Text style={styles.note}>· 다른 폰이나 브라우저에서도 같은 닉네임과 숫자로 들어오면 내 옷장이 그대로 열려요.</Text>
+            <Text style={styles.note}>· 처음 쓰는 닉네임이면 이 숫자로 새 계정과 빈 옷장을 만들어요.</Text>
+            <Text style={styles.note}>· 이미 쓰던 닉네임은 같은 숫자를 입력하면 내 옷장이 그대로 열려요.</Text>
             <Text style={styles.note}>· 다른 곳에서 쓰는 비밀번호는 넣지 마세요.</Text>
           </View>
         </ScrollView>
