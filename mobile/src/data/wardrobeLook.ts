@@ -71,7 +71,7 @@ export type AddItemSpec = {
   furov?: { key?: string; t?: string; map?: Record<string, string> };
 };
 
-type LayerName = 'shapes' | 'shade' | 'details' | 'seams' | 'tops' | 'inner' | 'lining' | 'metals' | 'tex' | 'plain' | 'straps' | 'chains' | 'weave' | 'ribs' | 'zips';
+type LayerName = 'shapes' | 'shade' | 'details' | 'seams' | 'tops' | 'inner' | 'lining' | 'metals' | 'tex' | 'plain' | 'straps' | 'chains' | 'weave' | 'ribs' | 'zips' | 'fuzz';
 type PackedIcon = Partial<Record<LayerName, number[]>> & {
   dots?: [number, number, number][];
   transform?: [number, number, number];
@@ -81,7 +81,7 @@ type PackedIcon = Partial<Record<LayerName, number[]>> & {
 export type PackedArt = {
   paths: string[];
   icons: Record<string, PackedIcon>;
-  weaves: Record<string, number[] | { t: number[] }>;
+  weaves: Record<string, number[] | { t: number[]; z?: 1 }>;
   /** 무늬 아가일(니트·카디건·베스트): f 칠할 면 · l 선 · s 실선(가슴 띠 · 세로 띠) */
   argyles?: Record<string, { f: number[]; l: number[]; s?: 1 }>;
   specs: AddItemSpec[];
@@ -99,10 +99,12 @@ export type ArtIcon = KindIconLayers & {
   ribs?: string[];
   /** 하프집업 지퍼 이빨(11/27): 안쪽 선 색의 가는 점선 — 눈에 덜 띄게 */
   zips?: string[];
+  /** 앙고라 니트(11/27) 윤곽선 밖으로 나온 짧은 털. 짜임 '앙고라'(결의 fuzz)를 골랐을 때만 그린다. */
+  fuzz?: string[];
 };
 
-/** 짜임·털 결. soft면 털처럼 가늘고 옅게 긋는다. */
-export type Overlay = { lines: string[]; soft: boolean };
+/** 짜임·털 결. soft면 털처럼 가늘고 옅게 긋는다. fuzz(앙고라)면 두 색 털 결 + 그림의 가장자리 털(fuzz 층). */
+export type Overlay = { lines: string[]; soft: boolean; fuzz?: boolean };
 
 /** 무늬 아가일 그림: 칠할 마름모 면 · 선(점선 사선, solid면 마름모 테두리 · 지그재그 실선). */
 export type ArgyleArt = { fills: string[]; lines: string[]; solid: boolean };
@@ -138,13 +140,14 @@ function unpack(packed: PackedArt): WardrobeArt {
       weave: P(ic.weave),
       ribs: ic.ribs ? P(ic.ribs) : undefined,
       zips: ic.zips ? P(ic.zips) : undefined,
+      fuzz: ic.fuzz ? P(ic.fuzz) : undefined,
       transform: ic.transform,
       sheer: ic.sheer === undefined || ic.sheer === false ? undefined : ic.sheer === true ? 0.8 : ic.sheer,
     };
   }
   const weaves: Record<string, Overlay> = {};
   for (const [key, w] of Object.entries(packed.weaves)) {
-    weaves[key] = Array.isArray(w) ? { lines: P(w), soft: false } : { lines: P(w.t), soft: true };
+    weaves[key] = Array.isArray(w) ? { lines: P(w), soft: false } : { lines: P(w.t), soft: true, fuzz: w.z === 1 };
   }
   const argyles: Record<string, ArgyleArt> = {};
   for (const [key, a] of Object.entries(packed.argyles ?? {})) {
@@ -340,6 +343,22 @@ export function pickIcon(spec: AddItemSpec, sel: Selection): string {
   return id;
 }
 
+/** 니트 '소매' 칸(11/27 반팔 니트). 반팔을 고르면 그림은 조합으로, 짜임 결 · 아가일은 '…|반팔' 이름으로 반팔 소매에 맞춘 것을 쓴다. */
+export const SLEEVE_GROUP = '소매';
+const SHORT_SLEEVE = '반팔';
+const isShortSleeve = (sel: Selection) => (sel[SLEEVE_GROUP] ?? []).includes(SHORT_SLEEVE);
+
+/** 결(짜임 · 털 · 프린팅) 이름 → 그릴 결. 핏별(슬림 · 오버사이즈)이 있으면 그것, 반팔 니트면 반팔 소매에 맞춘 결을 먼저. */
+export function weaveFor(art: WardrobeArt, key: string, sel: Selection, fit: VisualFit | null): Overlay | null {
+  if (!key) return null;
+  const fitName = fit === '슬림' || fit === '오버사이즈' ? fit : null;
+  for (const k of isShortSleeve(sel) ? [`${key}|${SHORT_SLEEVE}`, key] : [key]) {
+    const w = (fitName !== null ? art.weaves[`${k}@${fitName}`] : undefined) ?? art.weaves[k];
+    if (w) return w;
+  }
+  return null;
+}
+
 /** 시안 curOv: 짜임(골지·꽈배기·아가일) 결, 또는 소재 '퍼'일 때 털 결의 이름. 없으면 ''. */
 /** 고른 짜임 결 선 색(노르딕 색 칸). 칸이 안 보이거나(노르딕이 아님) 안 골랐으면 null. */
 export function overlayTint(spec: AddItemSpec, sel: Selection): Color | null {
@@ -403,7 +422,8 @@ export function argyleFor(art: WardrobeArt, spec: AddItemSpec, sel: Selection, f
   const shape = chosen && shapes.includes(chosen) ? chosen : shapes[0];
   const armGroup = spec.groups.find((g) => g.title === '팔' && g.cond?.t === PATTERN_SHAPE_GROUP);
   const arm = armGroup && visible(armGroup, { ...sel, [PATTERN_SHAPE_GROUP]: [shape] }) ? (sel['팔']?.[0] ?? '같이') : '같이';
-  const base = `ag|${spec.name}|${shape}|${arm}`;
+  const arms = `ag|${spec.name}|${shape}|${arm}`;
+  const base = isShortSleeve(sel) && art.argyles[`${arms}|${SHORT_SLEEVE}`] ? `${arms}|${SHORT_SLEEVE}` : arms;
   const key = (sel['기장'] ?? []).includes('크롭') && art.argyles[`${base}|크롭`] ? `${base}|크롭` : base;
   const fitName = fit === '슬림' || fit === '오버사이즈' ? fit : null;
   const a = (fitName !== null ? art.argyles[`${key}@${fitName}`] : undefined) ?? art.argyles[key];
@@ -459,8 +479,8 @@ export function lookFor(art: WardrobeArt, spec: AddItemSpec, sel: Selection, kin
   const picked = (fitName !== null ? art.icons[`${id}@${fitName}`] : undefined) ?? art.icons[id] ?? art.icons[spec.base];
   // 니트 짜임이 골지면 하프넥·터틀넥 목에도 골지 줄을 긋는다(11/23). 다른 짜임·민자는 목이 매끈.
   const layers = ovKey.startsWith('kn|골지|') && picked.ribs?.length ? { ...picked, details: [...picked.details, ...picked.ribs] } : picked;
-  const overlay = ovKey ? ((fitName !== null ? art.weaves[`${ovKey}@${fitName}`] : undefined) ?? art.weaves[ovKey] ?? null) : null;
-  const prLines = prKey ? ((fitName !== null ? art.weaves[`${prKey}@${fitName}`] : undefined) ?? art.weaves[prKey]) : undefined;
+  const overlay = weaveFor(art, ovKey, sel, fit);
+  const prLines = weaveFor(art, prKey, sel, fit);
   const print = prLines ? { lines: prLines.lines, color: (sel[PRINT_COLOR_GROUP]?.[0] as Color | undefined) ?? null } : null;
   return { v12: false, layers, place: spec.place, overlay, pattern, print, overlayColor: overlay ? overlayTint(spec, sel) : null, argyle };
 }

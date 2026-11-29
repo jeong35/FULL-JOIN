@@ -21,6 +21,8 @@ const INK = '#2E292F';
 const OUTLINE_WIDTH = 1.1;
 const TOP_WIDTH = 0.95;
 const DETAIL_WIDTH = 0.8;
+// 앙고라 털 결 · 가장자리 털 굵기(11/27)
+const FUZZ_WIDTH = 0.35;
 const LINING_WIDTH = 0.85;
 const SEAM_WIDTH = 1;
 const CRISP_SIZE = 56;
@@ -170,6 +172,8 @@ export function KindIcon({
   };
   const printStroke = pickStroke(print?.color);
   const overlayStroke = overlay?.soft ? tone.detail : pickStroke(overlayColor);
+  // 앙고라: 털 결 반은 옷 색보다 밝은 색으로(보송하게)
+  const fuzzLight = mix(base, '#FFFFFF', tone.dark ? 0.55 : 0.6);
   const shown = argyle != null && !isMulti ? argyle : null;
   const argyleChosen = shown?.color && shown.color !== '멀티' && shown.color !== '기타' ? COLOR_HEX[shown.color] : null;
   const argyleFill = shown
@@ -281,15 +285,15 @@ export function KindIcon({
               strokeLinejoin="round"
             />
           ))}
-          {/* 고른 짜임·털 결: 털은 가늘고 옅게 */}
+          {/* 고른 짜임·털 결: 털은 가늘고 옅게. 앙고라는 안쪽 선 색 · 밝은 색 털을 번갈아 보송하게(11/27). */}
           {(overlay?.lines ?? []).map((d, i) => (
             <Path
               key={`o${i}`}
               d={d}
               fill="none"
-              stroke={overlayStroke}
-              strokeWidth={(overlay?.soft ? 0.6 : DETAIL_WIDTH) * k}
-              strokeOpacity={overlay?.soft ? 0.72 : 1}
+              stroke={overlay?.fuzz && i % 2 === 1 ? fuzzLight : overlayStroke}
+              strokeWidth={(overlay?.fuzz ? FUZZ_WIDTH : overlay?.soft ? 0.6 : DETAIL_WIDTH) * k}
+              strokeOpacity={overlay?.fuzz ? (i % 2 === 1 ? 0.7 : 0.45) : overlay?.soft ? 0.72 : 1}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -353,6 +357,11 @@ export function KindIcon({
             <Path key={`z${i}`} d={d} fill="none" stroke={tone.detail} strokeWidth={ZIP_WIDTH} strokeDasharray="0.32 0.3" strokeLinecap="round" />
           ))}
         </G>
+        {/* 앙고라: 윤곽선 밖으로 삐죽 나온 짧은 털(짜임 '앙고라'를 골랐을 때만) */}
+        {overlay?.fuzz &&
+          (layers.fuzz ?? []).map((d, i) => (
+            <Path key={`fz${i}`} d={d} fill="none" stroke={tone.outline} strokeWidth={FUZZ_WIDTH * k} strokeLinecap="round" />
+          ))}
         {/* 소매 구분선: 팔과 몸판이 갈려 보이게 안쪽 선보다 진하고 굵게 */}
         <G clipPath={`url(#${clipId})`}>
           {(layers.seams ?? []).map((d, i) => (

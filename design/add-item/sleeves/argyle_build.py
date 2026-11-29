@@ -37,7 +37,8 @@ SLOPE = 1.28          # 마름모 세로/가로 비(세로가 조금 긴 마름�
 
 # 종류 → (그림들: 기장 이름 → 그림 id, 무늬 모양들, 팔이 있나)
 KINDS = {
-    '니트': ({'': 'i67', '크롭': 'i79'}, ('정석', '큰 아가일', '가슴 띠'), True),
+    # 반팔(halfknit_build.py, 그림 id + 'h'): 키 'ag|니트|모양|팔|반팔[|크롭]'
+    '니트': ({'': 'i67', '크롭': 'i79', '반팔': 'i67h', '반팔|크롭': 'i79h'}, ('정석', '큰 아가일', '가슴 띠'), True),
     '카디건': ({'': 'i99', '크롭': 'i99c'}, ('정석', '큰 아가일', '가슴 띠', '세로 띠'), True),   # 크롭: crop_build.py
     '베스트': ({'': 'i101', '크롭': 'i101c'}, ('정석', '큰 아가일', '가슴 띠'), False),
 }
@@ -45,8 +46,14 @@ SHAPES = ('정석', '큰 아가일', '가슴 띠', '세로 띠')
 
 
 # ── 그림 자리 재기 ──
-def regions(v):
-    """옷 전체 G, 목 윗선 top, 몸판 body, 소매 sleeves(시보리 빼고)."""
+CUFF_Y = 30.0         # 소맷부리 선 찾기: 이 높이보다 아래 짧은 선(긴 소매)
+SHORT_CUFF_Y = 18.0   # 반팔 소맷부리는 어깨 가까이(겨드랑이 높이)에 있다
+SHORT_CUFF_W = 9.0    # 반팔 소맷부리 선은 옆으로 비스듬해 가로 폭이 조금 넓다
+
+
+def regions(v, short=False):
+    """옷 전체 G, 목 윗선 top, 몸판 body, 소매 sleeves(시보리 빼고). short = 반팔(소맷부리가 어깨 가까이)."""
+    cuff_y, cuff_w = (SHORT_CUFF_Y, SHORT_CUFF_W) if short else (CUFF_Y, 7)
     G = unary_union([SB.to_poly(d) for d in v['shapes']]).buffer(0)
     hit = G.intersection(LineString([(C, -5), (C, 70)]))
     top = min(c[1] for g in getattr(hit, 'geoms', [hit]) for c in g.coords)
@@ -56,7 +63,7 @@ def regions(v):
             xs, ys = [p[0] for p in sp], [p[1] for p in sp]
             if max(xs) - min(xs) > 15 and max(ys) - min(ys) < 0.6 and min(ys) > 30:
                 hem = min(ys) if hem is None else min(hem, min(ys))
-            elif max(xs) - min(xs) < 7 and min(ys) > 30 and (max(xs) < C - 8 or min(xs) > C + 8):
+            elif max(xs) - min(xs) < cuff_w and min(ys) > cuff_y and (max(xs) < C - 8 or min(xs) > C + 8):
                 cuffs.append(sp)
     if v.get('seams'):
         strip = SB.body_strip(v['seams'])
@@ -138,9 +145,9 @@ def lattice(frame, region, parity):
     return f, l
 
 
-def argyle(v, shape, arms, crop_top=None):
+def argyle(v, shape, arms, crop_top=None, short=False):
     """한 그림(핏별)의 아가일 → (칠할 면들, 선들, 실선인가)."""
-    G, top, body, sleeves = regions(v)
+    G, top, body, sleeves = regions(v, short)
     bw = body.bounds[2] - body.bounds[0]
     sides = sleeve_sides(sleeves) if arms else []
     reg = unary_union([body] + [s[0] for s in sides])
@@ -211,6 +218,8 @@ def main():
     I = json.load(open(os.path.join(SRC, 'icons_b.json'), encoding='utf-8'))
     if os.path.exists(os.path.join(SRC, 'crop_b.json')):   # 카디건 · 베스트 크롭(crop_build.py)
         I.update(json.load(open(os.path.join(SRC, 'crop_b.json'), encoding='utf-8')))
+    if os.path.exists(os.path.join(SRC, 'halfknit_b.json')):   # 반팔 니트(halfknit_build.py)
+        I.update(json.load(open(os.path.join(SRC, 'halfknit_b.json'), encoding='utf-8'))['icons'])
     log = json.load(open(os.path.join(HERE, 'log.json'), encoding='utf-8'))
     out = {}
     for name, (icons, shapes, has_arms) in KINDS.items():
@@ -221,7 +230,7 @@ def main():
                 v = MB.disp(I, iid + fit, place)
                 for shape in shapes:
                     for arm in (('같이', '무지') if has_arms else ('같이',)):
-                        f, l, solid = argyle(v, shape, arm == '같이' and shape != '세로 띠')
+                        f, l, solid = argyle(v, shape, arm == '같이' and shape != '세로 띠', short=length.startswith('반팔'))
                         key = f"ag|{name}|{shape}|{arm}{'|' + length if length else ''}{fit}"
                         out[key] = {'f': [d_poly(p, back) for p in f], 'l': [d_line(x, back) for x in l]}
                         if solid:

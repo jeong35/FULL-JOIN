@@ -5,6 +5,7 @@ import type { ElementRef } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,6 +17,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useTabBarBottom } from '@/components/tabBarSpace';
 import { BackButton } from '@/components/ui';
 import { errorMessage, postChat } from '@/data/api';
 import { actionTarget, chatClock, safeProductUrl, validChatAction } from '@/data/chatActions';
@@ -68,6 +70,18 @@ function ChatScreen({ session }: { session: Session }) {
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  // 입력창 아래 끝을 탭 화면의 떠 있는 탭바 아래 끝과 같은 높이에(11/27 "챗봇 입력창이 너무 아래에 있어요").
+  // 키보드가 올라와 있으면 키보드 바로 위에 붙인다.
+  const barBottom = useTabBarBottom();
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const [notificationSupported] = useState(() => webNotificationSupport().supported);
   const nextMessageId = useRef(1);
   const requestSerial = useRef(0);
@@ -370,7 +384,7 @@ function ChatScreen({ session }: { session: Session }) {
 
         {sendError !== null && <Text style={styles.error}>{sendError}</Text>}
         {actionMessage !== null && <Text style={styles.actionMessage}>{actionMessage}</Text>}
-        <View style={styles.composer}>
+        <View style={[styles.composer, { paddingBottom: keyboardOpen ? 10 : barBottom }]}>
               <TextInput
                 value={input}
                 onChangeText={(text) => {
