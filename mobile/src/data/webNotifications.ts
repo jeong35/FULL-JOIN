@@ -2,7 +2,8 @@ import { cancelWithAdapter, scheduleWithAdapter, webNotificationSupport, type Sc
 import { saveNotificationSettings } from './notificationSettings';
 import { getSession } from './session';
 
-const BASE = 'https://gctbcanltqgcymdlplyr.supabase.co/functions/v1/notifications';
+const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? 'https://gctbcanltqgcymdlplyr.supabase.co').replace(/\/+$/, '');
+const BASE = (process.env.EXPO_PUBLIC_NOTIFICATIONS_URL ?? `${SUPABASE_URL}/functions/v1/notifications`).replace(/\/+$/, '');
 const ACCOUNT_KEY = 'odit-notification-account-v1';
 
 function applicationServerKey(value: string): Uint8Array<ArrayBuffer> {

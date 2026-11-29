@@ -41,6 +41,7 @@ npx expo start
 | `EXPO_PUBLIC_API_URL` | 배포 서버 주소 | 로컬 서버(`http://127.0.0.1:54321/functions/v1/api`)로 바꿀 때 |
 | `EXPO_PUBLIC_SUPABASE_URL` | 운영 Supabase URL | Auth token refresh 대상 |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | 없음 | 공개 anon key. service-role이 아니며 Private Beta 세션 refresh에 필요 |
+| `EXPO_PUBLIC_NOTIFICATIONS_URL` | `EXPO_PUBLIC_SUPABASE_URL/functions/v1/notifications` | 알림 Function을 별도 endpoint로 검증할 때만 지정 |
 
 ## 웹 링크로 나눠 주기 (동료평가)
 
