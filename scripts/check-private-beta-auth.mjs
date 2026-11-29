@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { betaLoginInputSchema, normalizeBetaNickname } from "../src/fulljoin/beta_auth.ts";
+import { betaLoginInputSchema, betaSignupEnabled, normalizeBetaNickname } from "../src/fulljoin/beta_auth.ts";
 import { requestedUserIds, userRouteRequiresAuth } from "../src/fulljoin/api_auth.ts";
 
 assert.equal(normalizeBetaNickname("  테스트  계정 "), "테스트 계정");
 assert.equal(betaLoginInputSchema.safeParse({ nickname: "베타계정", pin: "0427" }).success, true);
 assert.equal(betaLoginInputSchema.safeParse({ nickname: "베타계정", pin: "12345" }).success, false);
+assert.equal(betaSignupEnabled(undefined), false);
+assert.equal(betaSignupEnabled("true"), true);
 assert.equal(userRouteRequiresAuth("/beta-auth/login", "POST"), false);
 assert.equal(userRouteRequiresAuth("/wardrobe", "GET"), true);
 assert.deepEqual(requestedUserIds({ path: "/wardrobe", method: "GET", queryUserId: "AUTH-B" }), ["AUTH-B"]);
@@ -32,4 +34,6 @@ const migration = await readFile(new URL("../supabase/migrations/202611270001_pr
 assert.match(migration, /crypt\(p_pin/u);
 assert.match(migration, /interval '15 minutes'/u);
 assert.match(migration, /revoke all on table public\.beta_accounts from public, anon, authenticated/u);
-console.log("Private Beta auth checks passed: server-issued session, token attachment, rate-limited PIN verification, and no URL user override.");
+const autoSignupMigration = await readFile(new URL("../supabase/migrations/20261128061020_demo_beta_auto_signup.sql", import.meta.url), "utf8");
+assert.match(autoSignupMigration, /consume_beta_auth_rate_limit/u);
+console.log("Private Beta auth checks passed: server-issued session, token attachment, PIN verification, optional auto-signup throttling, and no URL user override.");

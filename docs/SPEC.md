@@ -187,3 +187,7 @@ StyleImage ─♡→ 옷장(WardrobeItem)과 대조
 ## Action-oriented Chatbot (2026-11-26)
 
 사진 선택은 선택 컨텍스트이며 질문의 선행 조건이 아니다. 서버는 실제 피드·옷장·저장 데이터만 조회하고 허용된 구조화 Action으로 기존 화면에 연결한다. 사진이나 옷장이 없어도 피드 검색·명시된 상품 조건 검색·저장 목록·일반 패션 질문은 차단하지 않는다. 세부 계약과 측정 정의는 `docs/ACTION_CHATBOT.md`를 따른다.
+
+## 시연용 Private Beta 로그인 (2026-11-28)
+
+기존 닉네임+4자리 PIN 화면을 유지한다. `BETA_SIGNUP_ENABLED=true`인 시연 환경에서는 미등록 닉네임을 같은 요청에서 신규 Auth 계정과 빈 사용자 데이터 공간으로 만들고 추구미 온보딩으로 연결한다. 기존 닉네임은 기존 bcrypt PIN·잠금 정책만 적용하며 잘못된 PIN을 신규 가입으로 전환하지 않는다. 사용자 API의 정본 ID는 계속 검증된 JWT `sub`이고, 세부 보안·rate limit·배포 경계는 `docs/PRIVATE_BETA_POLICY.md`를 따른다.

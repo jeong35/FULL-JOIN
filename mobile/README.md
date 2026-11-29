@@ -41,6 +41,7 @@ npx expo start
 | `EXPO_PUBLIC_API_URL` | 배포 서버 주소 | 로컬 서버(`http://127.0.0.1:54321/functions/v1/api`)로 바꿀 때 |
 | `EXPO_PUBLIC_SUPABASE_URL` | 운영 Supabase URL | Auth token refresh 대상 |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | 없음 | 공개 anon key. service-role이 아니며 Private Beta 세션 refresh에 필요 |
+| `EXPO_PUBLIC_NOTIFICATIONS_URL` | `EXPO_PUBLIC_SUPABASE_URL/functions/v1/notifications` | 알림 Function을 별도 endpoint로 검증할 때만 지정 |
 
 ## 웹 링크로 나눠 주기 (동료평가)
 
@@ -54,7 +55,7 @@ npx eas-cli@latest deploy --prod    # 처음엔 프로젝트 만들기·주소 �
 ```
 
 - 웹에서 처음 열면 튜토리얼(소개 3장) → Private Beta 로그인(닉네임 + 숫자 4자리) → 추구미 고르기 → 옷장 안내 순서로 나온다.
-  팀이 미리 만든 계정만 로그인할 수 있고 서버가 발급한 Supabase Auth 세션으로 사용자 데이터를 격리한다.
+  시연 환경에서 처음 쓰는 닉네임은 같은 화면에서 자동 가입되고, 기존 닉네임은 기존 PIN을 검증한다. 서버가 발급한 Supabase Auth 세션으로 사용자 데이터를 격리한다.
   소개 3장은 브라우저마다 한 번만 나온다(로그아웃하면 로그인 화면부터). 저장한 사진이나 옷장 옷이 이미 있는 계정으로 로그인하면 추구미 고르기를 건너뛰고 바로 홈으로 간다.
 - 옷장·저장한 사진은 서버에 남아서 새로고침하거나 다른 기기로 들어와도 그대로다. 고른 추구미만 기기(브라우저)에 저장한다.
 - 홈 피드는 추구미 → 이웃 스타일 → 나머지 순서로 보여 준다(`src/data/feedOrder.ts`, SPEC AC15).

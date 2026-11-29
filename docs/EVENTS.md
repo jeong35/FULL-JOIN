@@ -83,7 +83,7 @@
 | `login_submit` | 시작하기 클릭 | `valid` |
 | `login_validation_failed` | 입력 형식 오류 | `error_field`, `error_type` |
 | `login_failed` | 계정 조회 실패 | `error_code`, `latency_ms` |
-| `login_success` | 로그인 완료 | `returning` |
+| `login_success` | 기존 로그인 또는 자동 가입 완료 | `returning`, `account_created`(신규 자동 가입 여부) |
 | `taste_select` | 추구미 선택 | `style`, `selected_count`, `replay` |
 | `taste_deselect` | 추구미 선택 해제 | `style`, `selected_count`, `replay` |
 | `taste_limit_reached` | 3개가 찬 상태에서 추가 선택 | `style`, `selected_count`, `replay` |

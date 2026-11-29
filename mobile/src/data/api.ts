@@ -133,12 +133,17 @@ export function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : '알 수 없는 문제가 생겼어요';
 }
 
+export function errorCode(error: unknown): string {
+  return error instanceof ApiError ? error.code : 'unknown_error';
+}
+
 // ── 로그인 ──────────────────────────────────────────
 
 export type BetaLoginResult = {
   user: { id: string; nickname: string };
   session: { access_token: string; refresh_token: string; expires_at: number };
   returning: boolean;
+  account_created: boolean;
   styles: Style[];
 };
 
@@ -161,7 +166,8 @@ export async function betaLogin(nickname: string, pin: string): Promise<BetaLogi
   const result = data as Partial<BetaLoginResult>;
   if (typeof result.user?.id !== 'string' || typeof result.user.nickname !== 'string' ||
       typeof result.session?.access_token !== 'string' || typeof result.session.refresh_token !== 'string' ||
-      typeof result.session.expires_at !== 'number' || typeof result.returning !== 'boolean' || !Array.isArray(result.styles)) {
+      typeof result.session.expires_at !== 'number' || typeof result.returning !== 'boolean' ||
+      typeof result.account_created !== 'boolean' || !Array.isArray(result.styles)) {
     throw new ApiError(502, 'invalid_login_response', SERVER_ERROR_MESSAGE);
   }
   return result as BetaLoginResult;

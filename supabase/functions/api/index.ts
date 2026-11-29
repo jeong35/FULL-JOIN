@@ -6,7 +6,20 @@ import {
   userRouteRequiresAuth,
 } from "../../../src/fulljoin/api_auth.ts";
 import { AccessControlError } from "../../../src/fulljoin/auth_policy.ts";
-import { betaLoginInputSchema, betaLoginResultSchema } from "../../../src/fulljoin/beta_auth.ts";
+import {
+  betaLoginInputSchema,
+  betaLoginResultSchema,
+  betaLimitSetting,
+  betaSignupEnabled,
+  createInternalBetaCredentials,
+} from "../../../src/fulljoin/beta_auth.ts";
+import {
+  BetaSignupDisabledError,
+  BetaSignupCapacityError,
+  InvalidBetaCredentialsError,
+  resolveBetaAccount,
+  type BetaAccount,
+} from "../../../src/fulljoin/beta_signup.ts";
 
 import {
   analyzeInputSchema,
@@ -196,57 +209,216 @@ async function authenticateUserRoute(
   }));
 }
 
-async function handleBetaLogin(request: Request, db: SupabaseClient): Promise<Response> {
+function validNetworkAddress(raw: string | null): string | null {
+  if (raw === null) return null;
+  const value = raw.trim().toLowerCase();
+  if (value.length === 0 || value.length > 64) return null;
+  const ipv4 = value.match(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/u);
+  if (ipv4 !== null && value.split(".").every((part) => Number(part) <= 255)) return value;
+  if (/^[0-9a-f:]+$/u.test(value)) {
+    const compressed = value.includes("::");
+    if (compressed && value.indexOf("::") !== value.lastIndexOf("::")) return null;
+    const groups = value.split(":").filter((part) => part.length > 0);
+    if (groups.every((part) => part.length <= 4) && (compressed ? groups.length < 8 : groups.length === 8)) return value;
+  }
+  return null;
+}
+
+function betaRequestNetwork(request: Request): string {
+  // Supabase's Cloudflare boundary supplies this header. Do not accept caller-controlled
+  // x-forwarded-for as a fallback; unidentified requests share one conservative bucket.
+  return validNetworkAddress(request.headers.get("cf-connecting-ip")) ?? "unidentified";
+}
+
+function betaAuthLimits() {
+  return {
+    network: betaLimitSetting(Deno.env.get("BETA_AUTH_NETWORK_LIMIT"), 300, { min: 1, max: 1000 }),
+    nickname: betaLimitSetting(Deno.env.get("BETA_AUTH_NICKNAME_LIMIT"), 10, { min: 1, max: 1000 }),
+    signupNetwork: betaLimitSetting(Deno.env.get("BETA_SIGNUP_NETWORK_LIMIT"), 100, { min: 1, max: 1000 }),
+    signupTotal: betaLimitSetting(Deno.env.get("BETA_SIGNUP_TOTAL_LIMIT"), 200, { min: 1, max: 10000 }),
+    authWindow: betaLimitSetting(Deno.env.get("BETA_AUTH_WINDOW_SECONDS"), 900, { min: 60, max: 86400 }),
+    authBlock: betaLimitSetting(Deno.env.get("BETA_AUTH_BLOCK_SECONDS"), 900, { min: 60, max: 86400 }),
+    signupWindow: betaLimitSetting(Deno.env.get("BETA_SIGNUP_WINDOW_SECONDS"), 3600, { min: 60, max: 86400 }),
+    signupBlock: betaLimitSetting(Deno.env.get("BETA_SIGNUP_BLOCK_SECONDS"), 3600, { min: 60, max: 86400 }),
+  };
+}
+
+async function betaRateLimitKey(pepper: string, value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${pepper}:${value}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function consumeBetaRateLimit(
+  db: SupabaseClient,
+  input: { scope: "network_login" | "nickname_login" | "network_signup"; key: string; limit: number; windowSeconds: number; blockSeconds: number },
+): Promise<boolean> {
+  const { data, error } = await db.rpc("consume_beta_auth_rate_limit", {
+    p_scope: input.scope,
+    p_key_hash: input.key,
+    p_limit: input.limit,
+    p_window_seconds: input.windowSeconds,
+    p_block_seconds: input.blockSeconds,
+  });
+  if (error !== null) throw error;
+  return data === true;
+}
+
+async function findBetaAccount(db: SupabaseClient, nicknameNormalized: string): Promise<BetaAccount | null> {
+  const { data, error } = await db.from("beta_accounts")
+    .select("auth_user_id,nickname_display")
+    .eq("nickname_normalized", nicknameNormalized)
+    .maybeSingle();
+  if (error !== null) throw error;
+  if (data === null) return null;
+  return { auth_user_id: data.auth_user_id, nickname: data.nickname_display };
+}
+
+async function verifyBetaAccount(db: SupabaseClient, nicknameNormalized: string, pin: string): Promise<BetaAccount | null> {
+  const { data: rows, error } = await db.rpc("verify_beta_login", {
+    p_nickname_normalized: nicknameNormalized,
+    p_pin: pin,
+  });
+  if (error !== null) throw error;
+  const verified = betaLoginResultSchema.safeParse(Array.isArray(rows) ? rows[0] : null);
+  return verified.success
+    ? { auth_user_id: verified.data.auth_user_id, nickname: verified.data.nickname }
+    : null;
+}
+
+async function deleteCreatedBetaAuthUser(db: SupabaseClient, authUserId: string): Promise<void> {
+  const { error } = await db.auth.admin.deleteUser(authUserId);
+  if (error !== null) throw new Error(`beta_signup_cleanup_failed:${error.code ?? "auth_error"}`);
+}
+
+async function handleBetaLogin(request: Request, db: SupabaseClient, serviceRoleKey: string): Promise<Response> {
   if (request.method !== "POST") return apiError(405, "method_not_allowed", "지원하지 않는 요청 방식이에요");
   const body = await bodyAsObject(request);
   const input = betaLoginInputSchema.safeParse(body);
   if (!input.success) return apiError(400, "invalid_credentials", "닉네임과 숫자 4자리를 확인해 주세요");
 
   const normalized = input.data.nickname.toLocaleLowerCase("ko-KR");
-  const { data: rows, error: verifyError } = await db.rpc("verify_beta_login", {
-    p_nickname_normalized: normalized,
-    p_pin: input.data.pin,
-  });
-  if (verifyError !== null) throw verifyError;
-  const verified = betaLoginResultSchema.safeParse(Array.isArray(rows) ? rows[0] : null);
-  if (!verified.success) return apiError(401, "invalid_credentials", "닉네임과 숫자 4자리를 확인해 주세요");
-
-  const { data: authUser, error: userError } = await db.auth.admin.getUserById(verified.data.auth_user_id);
-  const email = authUser.user?.email;
-  if (userError !== null || typeof email !== "string") throw new Error("beta_auth_user_missing");
-  const { data: link, error: linkError } = await db.auth.admin.generateLink({ type: "magiclink", email });
-  if (linkError !== null || typeof link.properties.hashed_token !== "string") throw new Error("beta_session_link_failed");
-
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!supabaseUrl || !anonKey) throw new Error("beta_session_configuration_missing");
-  const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data: sessionData, error: sessionError } = await authClient.auth.verifyOtp({
-    token_hash: link.properties.hashed_token,
-    type: "magiclink",
-  });
-  const session = sessionData.session;
-  if (sessionError !== null || session === null || session.user.id !== verified.data.auth_user_id) {
-    throw new Error("beta_session_issue_failed");
+  const limits = betaAuthLimits();
+  const network = betaRequestNetwork(request);
+  const [networkKey, nicknameKey] = await Promise.all([
+    betaRateLimitKey(serviceRoleKey, `network:${network}`),
+    betaRateLimitKey(serviceRoleKey, `nickname:${normalized}`),
+  ]);
+  const [networkAllowed, nicknameAllowed] = await Promise.all([
+    consumeBetaRateLimit(db, { scope: "network_login", key: networkKey, limit: limits.network, windowSeconds: limits.authWindow, blockSeconds: limits.authBlock }),
+    consumeBetaRateLimit(db, { scope: "nickname_login", key: nicknameKey, limit: limits.nickname, windowSeconds: limits.authWindow, blockSeconds: limits.authBlock }),
+  ]);
+  if (!networkAllowed || !nicknameAllowed) {
+    return apiError(429, "rate_limited", "요청이 너무 많아요. 잠시 후 다시 시도해 주세요");
   }
 
-  const [{ count: wardrobeCount }, { count: heartCount }, { data: preferences }] = await Promise.all([
-    db.from("wardrobe_items").select("id", { count: "exact", head: true }).eq("user_id", verified.data.auth_user_id),
-    db.from("hearts").select("style_image_id", { count: "exact", head: true }).eq("user_id", verified.data.auth_user_id),
-    db.from("user_style_preferences").select("styles").eq("user_id", verified.data.auth_user_id).maybeSingle(),
-  ]);
-  const styles = Array.isArray(preferences?.styles) ? preferences.styles : [];
-  const expiresAt = session.expires_at ?? Math.floor(Date.now() / 1_000) + session.expires_in;
-  return json({
-    user: { id: verified.data.auth_user_id, nickname: verified.data.nickname },
-    session: {
-      access_token: session.access_token,
-      refresh_token: session.refresh_token,
-      expires_at: expiresAt,
-    },
-    returning: (wardrobeCount ?? 0) > 0 || (heartCount ?? 0) > 0 || styles.length > 0,
-    styles,
-  });
+  const signupIsEnabled = betaSignupEnabled(Deno.env.get("BETA_SIGNUP_ENABLED"));
+  const existing = await findBetaAccount(db, normalized);
+  if (existing === null && signupIsEnabled) {
+    const signupKey = await betaRateLimitKey(serviceRoleKey, `signup:${network}`);
+    const signupAllowed = await consumeBetaRateLimit(db, {
+      scope: "network_signup",
+      key: signupKey,
+      limit: limits.signupNetwork,
+      windowSeconds: limits.signupWindow,
+      blockSeconds: limits.signupBlock,
+    });
+    if (!signupAllowed) return apiError(429, "rate_limited", "요청이 너무 많아요. 잠시 후 다시 시도해 주세요");
+  }
+
+  let resolved: Awaited<ReturnType<typeof resolveBetaAccount>>;
+  try {
+    resolved = await resolveBetaAccount({
+      signupEnabled: signupIsEnabled,
+      dependencies: {
+        findByNickname: () => findBetaAccount(db, normalized),
+        verifyPin: () => verifyBetaAccount(db, normalized, input.data.pin),
+        createAuthUser: async () => {
+          const credentials = createInternalBetaCredentials();
+          const { data, error } = await db.auth.admin.createUser({
+            email: credentials.email,
+            password: credentials.password,
+            email_confirm: true,
+            app_metadata: { account_type: "private_beta" },
+          });
+          if (error !== null || data.user === null) throw error ?? new Error("beta_auth_user_not_created");
+          return data.user.id;
+        },
+        provision: async (authUserId) => {
+          const { error } = await db.rpc("provision_beta_signup_account", {
+            p_auth_user_id: authUserId,
+            p_nickname_normalized: normalized,
+            p_nickname_display: input.data.nickname,
+            p_pin: input.data.pin,
+            p_global_limit: limits.signupTotal,
+          });
+          if (error !== null) {
+            if (error.message?.includes("beta_signup_capacity_reached")) throw new BetaSignupCapacityError();
+            throw error;
+          }
+        },
+        deleteAuthUser: (authUserId) => deleteCreatedBetaAuthUser(db, authUserId),
+      },
+    });
+  } catch (error) {
+    if (error instanceof InvalidBetaCredentialsError || error instanceof BetaSignupDisabledError) {
+      return apiError(401, "invalid_credentials", "닉네임과 숫자 4자리를 확인해 주세요");
+    }
+    if (error instanceof BetaSignupCapacityError) {
+      return apiError(429, "signup_capacity_reached", "시연용 신규 계정 수가 모두 찼어요");
+    }
+    throw error;
+  }
+
+  const { account } = resolved;
+  try {
+    const { data: authUser, error: userError } = await db.auth.admin.getUserById(account.auth_user_id);
+    const email = authUser.user?.email;
+    if (userError !== null || typeof email !== "string") throw new Error("beta_auth_user_missing");
+    const { data: link, error: linkError } = await db.auth.admin.generateLink({ type: "magiclink", email });
+    if (linkError !== null || typeof link.properties.hashed_token !== "string") throw new Error("beta_session_link_failed");
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !anonKey) throw new Error("beta_session_configuration_missing");
+    const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data: sessionData, error: sessionError } = await authClient.auth.verifyOtp({
+      token_hash: link.properties.hashed_token,
+      type: "magiclink",
+    });
+    const session = sessionData.session;
+    if (sessionError !== null || session === null || session.user.id !== account.auth_user_id) {
+      throw new Error("beta_session_issue_failed");
+    }
+
+    const [{ count: wardrobeCount }, { count: heartCount }, { data: preferences }] = await Promise.all([
+      db.from("wardrobe_items").select("id", { count: "exact", head: true }).eq("user_id", account.auth_user_id),
+      db.from("hearts").select("style_image_id", { count: "exact", head: true }).eq("user_id", account.auth_user_id),
+      db.from("user_style_preferences").select("styles").eq("user_id", account.auth_user_id).maybeSingle(),
+    ]);
+    const styles = Array.isArray(preferences?.styles) ? preferences.styles : [];
+    const expiresAt = session.expires_at ?? Math.floor(Date.now() / 1_000) + session.expires_in;
+    return json({
+      user: { id: account.auth_user_id, nickname: account.nickname },
+      session: {
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+        expires_at: expiresAt,
+      },
+      returning: (wardrobeCount ?? 0) > 0 || (heartCount ?? 0) > 0 || styles.length > 0,
+      account_created: resolved.accountCreated,
+      styles,
+    });
+  } catch (error) {
+    if (resolved.createdAuthUserId !== null) {
+      try {
+        await deleteCreatedBetaAuthUser(db, resolved.createdAuthUserId);
+      } catch (cleanupError) {
+        console.error("Beta signup cleanup failed", cleanupError instanceof Error ? cleanupError.message.split(":")[1] ?? "auth_error" : "auth_error");
+      }
+    }
+    throw error;
+  }
 }
 
 async function styleImageExists(db: SupabaseClient, styleImageId: string): Promise<boolean> {
@@ -1725,7 +1897,7 @@ export default {
           },
         });
       }
-      if (path === "/beta-auth/login") return await handleBetaLogin(request, db);
+      if (path === "/beta-auth/login") return await handleBetaLogin(request, db, serviceRoleKey);
       if (path === "/analyze") return await handleAnalyze(request, db);
       if (path === "/wardrobe") return await handleWardrobe(request, url, db);
       if (path === "/style-preferences") return await handleStylePreferences(request, url, db);
