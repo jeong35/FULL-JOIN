@@ -6,6 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PhotoBoxEditor, PhotoSteps } from '@/components/PhotoAddParts';
 import { DetailHeader, PrimaryButton } from '@/components/ui';
 import { warmUpCutout } from '@/data/cutoutWeb';
+import { markChatActionNavigation } from '@/data/chatActionTracking';
 import { track } from '@/data/events';
 import {
   appendPhotoSources,
@@ -31,6 +32,9 @@ import { colors, fonts, layout } from '@/theme';
 
 export default function PhotoCropScreen() {
   const { action_id, chat_action_type } = useLocalSearchParams<{ action_id?: string; chat_action_type?: string }>();
+  useEffect(() => {
+    markChatActionNavigation(action_id, chat_action_type, 'wardrobe_add_photo');
+  }, [action_id, chat_action_type]);
   const draft = usePhotoDraft();
   const { photos, activeIndex, attachTo } = draft;
   const activePhoto = photos[activeIndex];

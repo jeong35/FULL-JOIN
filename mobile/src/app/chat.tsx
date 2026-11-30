@@ -20,8 +20,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTabBarBottom } from '@/components/tabBarSpace';
 import { BackButton } from '@/components/ui';
 import { errorMessage, postChat } from '@/data/api';
-import { actionTarget, chatClock, safeProductUrl, validChatAction } from '@/data/chatActions';
-import { track } from '@/data/events';
+import { actionRequiredForIntents, actionTarget, chatClock, safeProductUrl, validChatAction } from '@/data/chatActions';
+import { markChatActionNavigation } from '@/data/chatActionTracking';
+import { consumePendingChatEntrySource } from '@/data/chatEntry';
+import { newAnalyticsId, track } from '@/data/events';
 import { markHintDone } from '@/data/hints';
 import { webNotificationSupport } from '@/data/notificationCore';
 import { trackScheduleResult } from '@/data/reminder';
@@ -89,8 +91,17 @@ function ChatScreen({ session }: { session: Session }) {
   const inputStarted = useRef(false);
 
   // 비교 결과의 '챗봇에 물어보기'로 오면(image=사진 ID) 그 사진을 고른 채로 연다. 방금 저장한 사진일 수 있어 새로 받는다.
-  const { image } = useLocalSearchParams<{ image?: string }>();
+  const { image, entry_source } = useLocalSearchParams<{ image?: string; entry_source?: string }>();
+  const [pendingEntrySource] = useState(consumePendingChatEntrySource);
   const requestedImage = typeof image === 'string' && image !== '' ? image : null;
+  const entrySource = typeof entry_source === 'string' && ['chat_button', 'chat_hint', 'comparison'].includes(entry_source)
+    ? entry_source : pendingEntrySource ?? (requestedImage === null ? 'direct' : 'comparison');
+  const entryTracked = useRef(false);
+  useEffect(() => {
+    if (entryTracked.current) return;
+    entryTracked.current = true;
+    track('chat_entry', { entry_source: entrySource, has_photo_context: requestedImage !== null });
+  }, [entrySource, requestedImage]);
   const openedImage = useRef<string | null>(null);
   useEffect(() => {
     if (requestedImage === null || requestedImage === openedImage.current) return undefined;
@@ -144,20 +155,29 @@ function ChatScreen({ session }: { session: Session }) {
     setMessages((current) => [...current, userMessage]);
     setSending(true);
     const startedAt = chatClock();
+    const requestId = newAnalyticsId();
     inputStarted.current = false;
     // 질문 내용은 남기지 않고, 어느 사진에 몇 번째 질문인지만 남긴다.
-    const eventContext = { style_image_id: contextId, turn: history.filter((message) => message.role === 'user').length + 1 };
+    const eventContext = {
+      request_id: requestId,
+      turn: history.filter((message) => message.role === 'user').length + 1,
+      has_photo_context: contextId !== null,
+      entry_source: entrySource,
+    };
     track('chat_send', eventContext);
     track('chat_message_sent', eventContext);
     markHintDone('result_chat');
     try {
-      const result = await postChat(contextId, text, history);
+      const result = await postChat(contextId, text, history, requestId);
       if (serial !== requestSerial.current) return;
       const actions = (result.actions ?? []).filter(validChatAction)
         .filter((action) => action.type !== 'OFFER_DAILY_REMINDER' || notificationSupported);
       // 신규 Action 분류가 실제 노출 행동을 결정하므로 이벤트에도 같은 분류를 기록한다.
       // 기존 intents는 구버전 사진 상담 응답 호환을 위해 서버에 남아 있다.
-      const intent = result.action_intents?.[0] ?? result.intents?.[0] ?? 'out_of_scope';
+      const intents = result.action_intents ?? result.intents ?? ['out_of_scope'];
+      const intent = intents[0] ?? 'out_of_scope';
+      const responseRequestId = result.request_id ?? requestId;
+      const actionRequired = result.action_required ?? actionRequiredForIntents(intents);
       setMessages((current) => [...current, {
         id: nextMessageId.current++,
         role: 'assistant',
@@ -165,18 +185,39 @@ function ChatScreen({ session }: { session: Session }) {
         products: result.products,
         actions,
         results: result.results ?? [],
-        requestId: result.request_id ?? null,
+        requestId: responseRequestId,
         intent,
       }]);
-      const common = { request_id: result.request_id ?? null, intent, latency_ms: chatClock() - startedAt };
-      track('chat_intent_classified', common);
-      track('chat_response_done', { ...common, product_count: result.products.length });
-      track('chat_response_received', { ...common, result_count: result.results?.length ?? 0 });
-      if ((result.results?.length ?? 0) > 0) track('chat_result_impression', { ...common, result_count: result.results?.length ?? 0 });
-      actions.forEach((action) => track('chat_action_impression', { ...common, action_id: action.action_id, action_type: action.type, target_screen: actionTarget(action) }));
+      const latencyMs = chatClock() - startedAt;
+      const classified = {
+        request_id: responseRequestId,
+        intent_primary: intent,
+        intent_secondary: intents[1] ?? null,
+        intent_count: intents.length,
+        action_required: actionRequired,
+        has_photo_context: contextId !== null,
+      };
+      track('chat_intent_classified', classified);
+      track('chat_response_done', { request_id: responseRequestId, intent_primary: intent, latency_ms: latencyMs, product_count: result.products.length });
+      track('chat_response_received', {
+        ...classified,
+        latency_ms: latencyMs,
+        result_count: result.results?.length ?? 0,
+        has_actions: actions.length > 0,
+      });
+      if ((result.results?.length ?? 0) > 0) track('chat_result_impression', { request_id: responseRequestId, intent_primary: intent, result_count: result.results?.length ?? 0 });
+      actions.forEach((action) => track('chat_action_impression', {
+        request_id: responseRequestId,
+        intent_primary: intent,
+        action_required: actionRequired,
+        has_actions: true,
+        action_id: action.action_id,
+        action_type: action.type,
+        target_screen: actionTarget(action),
+      }));
     } catch (error) {
       const message = errorMessage(error);
-      track('chat_response_failed', { latency_ms: chatClock() - startedAt, error_code: message });
+      track('chat_response_failed', { request_id: requestId, latency_ms: chatClock() - startedAt, error_code: message, has_photo_context: contextId !== null });
       track('error_shown', { screen: 'chat', error_code: message });
       if (serial === requestSerial.current) setSendError(message);
     } finally {
@@ -231,12 +272,11 @@ function ChatScreen({ session }: { session: Session }) {
         const url = safeProductUrl(action.params.url);
         if (url === null) throw new Error('invalid_product_url');
         await WebBrowser.openBrowserAsync(url);
-        track('chat_action_navigation_success', common);
+        markChatActionNavigation(action.action_id, action.type, 'external_browser');
         track('chat_action_completed', { ...common, success: true });
         return;
       }
       navigateAction(action);
-      track('chat_action_navigation_success', common);
     } catch (error) {
       track('chat_action_failed', {
         ...common,
@@ -255,9 +295,9 @@ function ChatScreen({ session }: { session: Session }) {
     else if (action.type === 'OPEN_FILTERED_FEED') router.push({ pathname: '/search/results', params: { ...attribution, styles: action.params.styles?.join(','), kind: action.params.kind ?? undefined, color: action.params.color ?? undefined } });
     else if (action.type === 'OPEN_STYLE_DETAIL' && action.params.style_image_id) router.push({ pathname: '/style/[id]', params: { ...attribution, id: action.params.style_image_id } });
     else if (action.type === 'OPEN_COMPARISON' && action.params.style_image_id) router.push({ pathname: '/result/[id]', params: { ...attribution, id: action.params.style_image_id } });
-    else if (action.type === 'OPEN_WARDROBE') router.push('/closet');
+    else if (action.type === 'OPEN_WARDROBE') router.push({ pathname: '/closet', params: attribution });
     else if (action.type === 'OPEN_PHOTO_ADD') router.push({ pathname: '/add-item/photo-crop', params: attribution });
-    else if (action.type === 'OPEN_ARCHIVE') router.push('/saved');
+    else if (action.type === 'OPEN_ARCHIVE') router.push({ pathname: '/saved', params: attribution });
     else if (action.type === 'OPEN_WARDROBE_ADD') {
       if (action.params.slot && action.params.kind) {
         router.push({ pathname: '/add-item/color-fit', params: { ...attribution, slot: action.params.slot, kind: action.params.kind, color: action.params.color ?? undefined, from: 'chat' } });

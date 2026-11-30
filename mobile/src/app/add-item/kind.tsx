@@ -9,6 +9,7 @@ import { KindIcon } from '@/components/KindIcon';
 import { DetailHeader, PrimaryButton, ProgressSteps, SegmentedControl } from '@/components/ui';
 import { isSlot, KIND_GROUPS, kindLabel, SLOTS, type Kind, type Slot } from '@/data/catalog';
 import { track } from '@/data/events';
+import { markChatActionNavigation } from '@/data/chatActionTracking';
 import { colors, fonts, glass, layout } from '@/theme';
 
 // '옷 추가 ①' 부위·종류. 모양은 design/screens/20-add-item-1-kind.html을 따른다.
@@ -20,6 +21,9 @@ const GRID_COLUMNS = 3;
 export default function AddItemKindScreen() {
   // edit: 옷 고치기에서 종류를 바꾸러 온 경우(11/25) — 고르면 그 옷 고치기 화면으로 돌아간다.
   const params = useLocalSearchParams<{ slot?: string; edit?: string; action_id?: string; chat_action_type?: string }>();
+  useEffect(() => {
+    markChatActionNavigation(params.action_id, params.chat_action_type, 'wardrobe_add_kind');
+  }, [params.action_id, params.chat_action_type]);
   const editId = typeof params.edit === 'string' ? params.edit : null;
   const initialSlot = isSlot(params.slot) ? params.slot : '상의';
   const [slot, setSlot] = useState<Slot>(initialSlot);

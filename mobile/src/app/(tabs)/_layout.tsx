@@ -7,6 +7,7 @@ import { HintBubble } from '@/components/HintBubble';
 import { CHAT_BUTTON_SIZE, TAB_BAR_GAP, TAB_BAR_HEIGHT as BAR_HEIGHT, TAB_BAR_SIDE, useTabBarBottom } from '@/components/tabBarSpace';
 import { TabIcon, type TabIconName } from '@/components/TabIcon';
 import { track } from '@/data/events';
+import { setPendingChatEntrySource } from '@/data/chatEntry';
 import { emitHomeTabReselect } from '@/data/homeTab';
 import { markHintDone, useHintOpen, useOtherHintShown } from '@/data/hints';
 import { hasLoggedInBefore, hasSeenIntro, useSession } from '@/data/session';
@@ -53,6 +54,7 @@ export default function TabLayout() {
     if (chatOpening.current) return;
     chatOpening.current = true;
     try {
+      setPendingChatEntrySource(via);
       router.push('/chat');
     } catch {
       chatOpening.current = false;

@@ -36,6 +36,7 @@ import {
   classifyActionChatIntents,
   extractChatFilters,
   rankCompatibleStyles,
+  actionChatRequiresAction,
   selectedPhotoComparisonAnswer,
   selectChatActionDrafts,
   wardrobeRegistrationDraft,
@@ -1205,6 +1206,7 @@ type ActionChatResponse = {
   request_id: string;
   intents: string[];
   action_intents: string[];
+  action_required: boolean;
   actions: ChatAction[];
   results: ActionStyleResult[];
   products: Array<{ item_id: string; platform: string; url: string; match_type: "similar" | "exact" }>;
@@ -1442,6 +1444,7 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
     const field = input.error.issues[0]?.path[0];
     return apiError(400, "invalid_chat", input.error.issues[0]?.message ?? "질문을 확인해 주세요", typeof field === "string" ? field : undefined);
   }
+  const requestId = input.data.request_id ?? crypto.randomUUID();
 
   const { data: wardrobe, error: wardrobeError } = await db.from("wardrobe_items")
     .select("id,slot,kind,color,visual_fit,material,pattern,seasons,details")
@@ -1578,10 +1581,11 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
   const fallback: ActionChatResponse = {
     answer,
     message: answer,
-    request_id: crypto.randomUUID(),
+    request_id: requestId,
     // 기존 사진 상담 클라이언트는 이 필드의 CHAT-01/03 intent를 사용한다.
     intents: legacy?.intents ?? actionIntents,
     action_intents: actionIntents,
+    action_required: actionChatRequiresAction(actionIntents),
     actions: uniqueActionDrafts(selectedActions),
     results,
     products,

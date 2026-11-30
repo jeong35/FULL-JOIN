@@ -17,9 +17,9 @@ import { useTabScrollBottom } from '@/components/tabBarSpace';
 import { TabScreen } from '@/components/TabScreen';
 import { ItemIcon } from '@/components/WardrobeIcon';
 import { kindLabel, SLOTS, type Slot } from '@/data/catalog';
-import { completeChatAction } from '@/data/chatActionTracking';
+import { completeChatAction, markChatActionNavigation } from '@/data/chatActionTracking';
 import { codiDayLabel, dayOfMonth, longDateLabel, nextDays, nowLabel, todayKey, weekday } from '@/data/dates';
-import { track } from '@/data/events';
+import { newAnalyticsId, track } from '@/data/events';
 import type { Plan } from '@/data/plans';
 import { buildCombos, harmony, type Combo } from '@/data/combos';
 import { yesterdayTopNote } from '@/data/recentWear';
@@ -56,6 +56,23 @@ const DAYS = 7;
 // 11/26: 내용이 짧아 화면이 안 움직일 때(오늘의 룩 준비 전 등)도 미는 동작만으로 접히게 했다.
 const SCROLL_SLOP = 10;
 
+type RecommendationDescriptor = {
+  id: string;
+  type: 'saved_photo' | 'closet' | 'anchor' | 'feed_fallback';
+  position: number;
+  weatherUsed: boolean;
+  anchorUsed: boolean;
+};
+
+function analyticsRecommendationId(type: RecommendationDescriptor['type'], rawId: string, date: string): string {
+  let hash = 2166136261;
+  for (const character of `${type}\u0000${date}\u0000${rawId}`) {
+    hash ^= character.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${type}:${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 export default function RecommendScreen() {
   const today = todayKey();
   const days = nextDays(today, DAYS);
@@ -63,6 +80,11 @@ export default function RecommendScreen() {
   const [selected, setSelected] = useState(today);
   const [hourlyOpen, setHourlyOpen] = useState(false);
   const [lookIndex, setLookIndex] = useState(0);
+  const [recommendationVisitId, setRecommendationVisitId] = useState(() => newAnalyticsId());
+  const recommendationSeen = useRef(new Set<string>());
+  const recommendationOutcomeSeen = useRef(new Set<string>());
+  const recommendationNextCount = useRef(0);
+  const firstRecommendationFocus = useRef(true);
   const [regionOpen, setRegionOpen] = useState(false);
   const userId = useSession()?.userId ?? 'guest';
   // 날짜별로 고른 룩은 계정마다 이 기기에 남긴다(친구분 recommendChoices.ts) — 다시 들어와도 '입기로 했어요'가 그대로.
@@ -78,6 +100,12 @@ export default function RecommendScreen() {
     schedule_id?: string;
   }>();
   const fromNotification = notification === '1';
+  const recommendationEntrySource = fromNotification ? 'notification'
+    : source === 'chat' || action_id !== undefined ? 'chat'
+      : 'tab';
+  useEffect(() => {
+    markChatActionNavigation(action_id, chat_action_type, 'recommend');
+  }, [action_id, chat_action_type]);
   useEffect(() => {
     if (!fromNotification) return;
     track('notification_open', { source: source === 'chat' ? 'chat' : 'push' });
@@ -108,6 +136,11 @@ export default function RecommendScreen() {
   const { region, weather, day } = view;
 
   useFocusEffect(useCallback(() => {
+    if (firstRecommendationFocus.current) firstRecommendationFocus.current = false;
+    else setRecommendationVisitId(newAnalyticsId());
+    recommendationSeen.current.clear();
+    recommendationOutcomeSeen.current.clear();
+    recommendationNextCount.current = 0;
     void loadWardrobe();
     void loadArchive();
     void loadFeed();
@@ -141,9 +174,17 @@ export default function RecommendScreen() {
   }
 
   const pick = (date: string) => {
+    if (date !== selected) {
+      track('recommendation_date_change', {
+        visit_id: recommendationVisitId,
+        from_date: selected,
+        to_date: date,
+      });
+    }
     setSelected(date);
     setLookIndex(0);
     setAnchorId(null);
+    recommendationNextCount.current = 0;
   };
   const look = view.looks.length > 0 ? view.looks[lookIndex % view.looks.length] : undefined;
   // 11/24 팀 결정 8번: 저장한 사진으로 다 갖춰지는 룩이 없으면 옷장 옷만으로 고른다 —
@@ -320,20 +361,73 @@ export default function RecommendScreen() {
             near={anchor === undefined && chosenCombo === undefined && closetLooks.length === 0 && nearLooks.length > 0}
             anchor={anchor}
             onClearAnchor={() => {
+              track('recommendation_anchor_select', {
+                visit_id: recommendationVisitId,
+                date: selected,
+                selected: false,
+                slot: anchor?.slot ?? 'unknown',
+              });
               setAnchorId(null);
               setLookIndex(0);
             }}
             index={lookIndex}
             date={selected}
             chosenId={choices[selected]?.lookId}
-            onChoose={(id) => {
+            onVisible={(descriptor, outcome) => {
+              if (descriptor !== null) {
+                const key = `${recommendationVisitId}:${descriptor.id}:${descriptor.position}`;
+                if (recommendationSeen.current.has(key)) return;
+                recommendationSeen.current.add(key);
+                track('recommendation_view', {
+                  visit_id: recommendationVisitId,
+                  recommendation_id: descriptor.id,
+                  recommendation_type: descriptor.type,
+                  date: selected,
+                  entry_source: recommendationEntrySource,
+                  weather_used: descriptor.weatherUsed,
+                  anchor_used: descriptor.anchorUsed,
+                  position: descriptor.position,
+                });
+                return;
+              }
+              if (outcome === null) return;
+              const key = `${recommendationVisitId}:${selected}:${outcome.kind}:${outcome.reason}`;
+              if (recommendationOutcomeSeen.current.has(key)) return;
+              recommendationOutcomeSeen.current.add(key);
+              track(outcome.kind === 'failed' ? 'recommendation_failed' : 'recommendation_empty', {
+                visit_id: recommendationVisitId,
+                date: selected,
+                reason: outcome.reason,
+                entry_source: recommendationEntrySource,
+              });
+            }}
+            onChoose={(id, descriptor) => {
               saveRecommendationChoice(userId, { date: selected, lookId: id, chosenAt: new Date().toISOString(), notificationScheduled: false });
-              track('recommendation_choice', { date: selected, recommendation_type: shownLook !== undefined ? 'saved_photo' : 'closet' });
+              track('recommendation_choice', {
+                visit_id: recommendationVisitId,
+                recommendation_id: descriptor.id,
+                recommendation_type: descriptor.type,
+                date: selected,
+                position: descriptor.position,
+                next_count: recommendationNextCount.current,
+                weather_used: descriptor.weatherUsed,
+                anchor_used: descriptor.anchorUsed,
+              });
               completeChatAction(action_id, chat_action_type, 'recommend', { recommendation_date: selected });
               if (fromNotification) track('notification_recommendation_reselect', { date: selected });
               setChosenSheet(id);
             }}
-            onNext={() => setLookIndex((i) => i + 1)}
+            onNext={(from, to) => {
+              recommendationNextCount.current += 1;
+              track('recommendation_next', {
+                visit_id: recommendationVisitId,
+                date: selected,
+                from_recommendation_id: from.id,
+                to_recommendation_id: to.id,
+                next_count: recommendationNextCount.current,
+              });
+              setLookIndex((i) => i + 1);
+            }}
           />
 
           {/* 11/24 팀 결정 7번: '오늘 기온에 맞는 내 옷'은 빼고, 내 옷으로 조합 만들기를 오늘의 룩 바로 아래로 올렸다. */}
@@ -343,9 +437,17 @@ export default function RecommendScreen() {
               day={day}
               anchorId={anchor?.id ?? null}
               onPick={(id) => {
-                setAnchorId((current) => (current === id ? null : id));
+                const selectedAnchor = anchorId !== id;
+                track('recommendation_anchor_select', {
+                  visit_id: recommendationVisitId,
+                  date: selected,
+                  selected: selectedAnchor,
+                  slot: view.wardrobe.find((item) => item.id === id)?.slot ?? 'unknown',
+                });
+                setAnchorId(selectedAnchor ? id : null);
                 setKeptOuterId(shownOuterId);
                 setLookIndex(0);
+                recommendationNextCount.current = 0;
                 scrollRef.current?.scrollTo({ y: 0, animated: true });
               }}
             />
@@ -585,7 +687,7 @@ function withEuRo(word: string): string {
   return `${word}${final === 0 || final === 8 ? '로' : '으로'}`;
 }
 
-function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnchor, index, date, chosenId, onChoose, onNext }: {
+function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnchor, index, date, chosenId, onVisible, onChoose, onNext }: {
   title: string;
   view: ReturnType<typeof useRecommendation>;
   look: Look | undefined;
@@ -596,8 +698,9 @@ function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnch
   index: number;
   date: string;
   chosenId: string | undefined;
-  onChoose: (id: string) => void;
-  onNext: () => void;
+  onVisible: (descriptor: RecommendationDescriptor | null, outcome: { kind: 'empty' | 'failed'; reason: string } | null) => void;
+  onChoose: (id: string, descriptor: RecommendationDescriptor) => void;
+  onNext: (from: RecommendationDescriptor, to: RecommendationDescriptor) => void;
 }) {
   const closet = look === undefined && closetLooks.length > 0 ? closetLooks[index % closetLooks.length] : undefined;
   const total = look !== undefined ? view.looks.length : closetLooks.length;
@@ -617,6 +720,67 @@ function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnch
     || (view.wardrobe.some((item) => item.slot === '상의') && view.wardrobe.some((item) => item.slot === '하의'));
   const ready = view.wardrobeStatus === 'ready' && view.archiveStatus === 'ready' && (view.pending === 0 || !hasBody);
   const feedLook = look === undefined && closet === undefined && ready && anchor === undefined ? pickFeedLook(feed.data, tastes, view.day) : undefined;
+  const descriptor = useMemo((): RecommendationDescriptor | null => look !== undefined
+    ? {
+        id: analyticsRecommendationId('saved_photo', look.image.id, date),
+        type: 'saved_photo',
+        position: (index % Math.max(1, view.looks.length)) + 1,
+        weatherUsed: view.day !== undefined,
+        anchorUsed: false,
+      }
+    : closet !== undefined
+      ? {
+          id: analyticsRecommendationId(anchor === undefined ? 'closet' : 'anchor', closet.id, date),
+          type: anchor === undefined ? 'closet' : 'anchor',
+          position: (index % Math.max(1, closetLooks.length)) + 1,
+          weatherUsed: view.day !== undefined,
+          anchorUsed: anchor !== undefined,
+        }
+      : feedLook !== undefined
+        ? {
+            id: analyticsRecommendationId('feed_fallback', feedLook.id, date),
+            type: 'feed_fallback',
+            position: 1,
+            weatherUsed: view.day !== undefined,
+            anchorUsed: false,
+          }
+        : null, [look, index, view.looks.length, view.day, closet, closetLooks.length, anchor, feedLook, date]);
+  const nextDescriptor: RecommendationDescriptor | null = descriptor === null || total <= 1
+    ? null
+    : look !== undefined
+      ? (() => {
+          const next = view.looks[(index + 1) % view.looks.length];
+          return next === undefined ? null : {
+            id: analyticsRecommendationId('saved_photo', next.image.id, date),
+            type: 'saved_photo' as const,
+            position: ((index + 1) % view.looks.length) + 1,
+            weatherUsed: view.day !== undefined,
+            anchorUsed: false,
+          };
+        })()
+      : (() => {
+          const next = closetLooks[(index + 1) % closetLooks.length];
+          const type = anchor === undefined ? 'closet' as const : 'anchor' as const;
+          return next === undefined ? null : {
+            id: analyticsRecommendationId(type, next.id, date),
+            type,
+            position: ((index + 1) % closetLooks.length) + 1,
+            weatherUsed: view.day !== undefined,
+            anchorUsed: anchor !== undefined,
+          };
+        })();
+  const loadFailed = view.wardrobeStatus === 'error' || view.archiveStatus === 'error' || feed.status === 'error';
+  const outcome = useMemo((): { kind: 'empty' | 'failed'; reason: string } | null => descriptor !== null
+    ? null
+    : loadFailed
+      ? { kind: 'failed' as const, reason: 'data_load_failed' }
+      : !ready
+        ? null
+        : { kind: 'empty' as const, reason: view.wardrobe.length === 0 ? 'empty_wardrobe' : 'no_candidate' },
+  [descriptor, ready, loadFailed, view.wardrobe.length]);
+  useEffect(() => {
+    onVisible(descriptor, outcome);
+  }, [descriptor, outcome, onVisible]);
   let empty: { text: string; action?: { label: string; onPress: () => void } } | null = null;
   if (look === undefined && closet === undefined && feedLook === undefined) {
     if (view.wardrobeStatus !== 'ready' || view.archiveStatus !== 'ready') empty = { text: '불러오는 중이에요' };
@@ -682,12 +846,12 @@ function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnch
                 <Text style={styles.tipRowText}>{tip.text}</Text>
               </View>
             ))}
-            <ChooseRow date={date} chosen={chosen} onChoose={() => onChoose(look.image.id)} onNext={total > 1 ? onNext : undefined} position={position} />
+            <ChooseRow date={date} chosen={chosen} onChoose={() => descriptor !== null && onChoose(look.image.id, descriptor)} onNext={nextDescriptor === null || descriptor === null ? undefined : () => onNext(descriptor, nextDescriptor)} position={position} />
           </GlassView>
         </>
       ) : closet !== undefined ? (
         <>
-          <ClosetLookCard combo={closet} date={date} day={near ? view.day : undefined} wearNote={wearNote} photos={photos} artView={artView} chosen={chosenId === closet.id} onChoose={() => onChoose(closet.id)} onNext={total > 1 ? onNext : undefined} position={position} pickedId={anchor?.id} />
+          <ClosetLookCard combo={closet} date={date} day={near ? view.day : undefined} wearNote={wearNote} photos={photos} artView={artView} chosen={chosenId === closet.id} onChoose={() => descriptor !== null && onChoose(closet.id, descriptor)} onNext={nextDescriptor === null || descriptor === null ? undefined : () => onNext(descriptor, nextDescriptor)} position={position} pickedId={anchor?.id} />
         </>
       ) : feedLook !== undefined ? (
         <FeedLookCard image={feedLook} emptyCloset={view.wardrobe.length === 0} onAdd={addClothes.onPress} />

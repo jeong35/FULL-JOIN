@@ -28,6 +28,8 @@
     "test:chat-navigation": "node scripts/check-chat-navigation.mjs",
     "check:private-beta-auth": "node scripts/check-private-beta-auth.mjs",
     "check:beta-auto-signup": "node scripts/check-beta-auto-signup.mjs",
+    "analytics:set-cohort": "node --env-file-if-exists=.env --env-file-if-exists=supabase/.env.functions scripts/set-analytics-cohort.mjs",
+    "test:analytics-v2": "node scripts/check-analytics-v2.mjs",
     "test:notifications": "node --test --test-reporter=spec scripts/check-task4-notifications.ts",
     "test:integration:local": "node scripts/test-local-integration.mjs",
     "test:private-beta-auth-integration": "node scripts/test-private-beta-auth-integration.mjs",

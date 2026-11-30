@@ -86,6 +86,7 @@ export const EVENT_NAMES = [
   'item_choice',
   'shop_link_click',
   'chat_send',
+  'chat_entry',
   'chat_message_sent',
   'chat_intent_classified',
   'chat_response_received',
@@ -105,6 +106,11 @@ export const EVENT_NAMES = [
   'hint_click',
   'hint_close',
   'recommendation_view',
+  'recommendation_empty',
+  'recommendation_failed',
+  'recommendation_next',
+  'recommendation_anchor_select',
+  'recommendation_date_change',
   'recommendation_item_click',
   'recommendation_combo_view',
   'recommendation_choice',
@@ -158,7 +164,8 @@ function readDeviceId(): string {
 const deviceId = typeof window === 'undefined' ? 'server-render' : readDeviceId();
 const platform = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 const appVersion = Constants.expoConfig?.version ?? 'unknown';
-const analyticsVersion = process.env.EXPO_PUBLIC_ANALYTICS_VERSION ?? '2026-11-25-v1';
+const analyticsVersion = process.env.EXPO_PUBLIC_ANALYTICS_VERSION ?? '2026-11-29-beta-v2';
+export const MAX_CUSTOM_EVENT_PROPS = 9;
 let queue: QueuedEvent[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -299,16 +306,36 @@ export function resumeAnalyticsScreen(): void {
 }
 
 // 서버 규칙에 맞게 속성을 다듬는다: 이름은 영소문자·밑줄, 값은 짧은 글자·숫자·참거짓만, 최대 12개.
-function clean(props: EventProps): EventProps {
+export function prepareEventProps(
+  props: EventProps,
+  metadata: EventProps = { client_event_id: 'contract-check', app_version: appVersion, analytics_version: analyticsVersion },
+): EventProps {
+  const entries = Object.entries(props);
+  if (entries.length > MAX_CUSTOM_EVENT_PROPS) throw new Error('analytics_props_limit_exceeded');
   const out: EventProps = {};
-  for (const [key, value] of Object.entries(props).slice(0, 12)) {
-    if (!/^[a-z_]{1,32}$/.test(key)) continue;
+  for (const [key, value] of [...Object.entries(metadata), ...entries]) {
+    if (!/^[a-z_]{1,32}$/.test(key)) throw new Error('analytics_prop_key_invalid');
     if (typeof value === 'string') out[key] = value.slice(0, 80);
     else if (typeof value === 'number') {
       if (Number.isFinite(value)) out[key] = value;
-    } else out[key] = value;
+      else throw new Error('analytics_prop_value_invalid');
+    } else if (typeof value === 'boolean' || value === null) out[key] = value;
+    else throw new Error('analytics_prop_value_invalid');
   }
+  if (Object.keys(out).length > 12) throw new Error('analytics_props_limit_exceeded');
   return out;
+}
+
+export function newAnalyticsId(): string {
+  try {
+    if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  } catch {
+    // UUID 형식의 로컬 fallback을 사용한다.
+  }
+  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
+  hex[12] = '4';
+  hex[16] = ((Number.parseInt(hex[16] ?? '0', 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8).join('')}-${hex.slice(8, 12).join('')}-${hex.slice(12, 16).join('')}-${hex.slice(16, 20).join('')}-${hex.slice(20).join('')}`;
 }
 
 export function track(name: EventName, props: EventProps = {}): void {
@@ -330,12 +357,13 @@ export function track(name: EventName, props: EventProps = {}): void {
       name,
       ts: new Date(now).toISOString(),
       user_id: userId,
-      props: clean({ client_event_id: eventId, app_version: appVersion, analytics_version: analyticsVersion, ...props }),
+      props: prepareEventProps(props, { client_event_id: eventId, app_version: appVersion, analytics_version: analyticsVersion }),
     });
     persistOutbox();
     if (queue.length >= MAX_BATCH) flushEvents();
     else if (timer === null) timer = setTimeout(flushEvents, FLUSH_MS);
-  } catch {
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'production') globalThis.console?.warn('Analytics event rejected', name, error);
     // 기록은 앱 사용을 막지 않는다.
   }
 }

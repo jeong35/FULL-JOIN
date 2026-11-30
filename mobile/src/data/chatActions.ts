@@ -38,6 +38,15 @@ export function actionTarget(action: ChatAction): string {
   return 'chat';
 }
 
+const ACTION_REQUIRED_INTENTS = new Set([
+  'today_outfit', 'wardrobe_outfit_search', 'find_style', 'find_similar_item',
+  'add_wardrobe_item', 'compare_saved_style', 'browse_saved_styles', 'notify_today_outfit',
+]);
+
+export function actionRequiredForIntents(intents: readonly string[]): boolean {
+  return intents.some((intent) => ACTION_REQUIRED_INTENTS.has(intent));
+}
+
 export function chatClock(): number {
   return Date.now();
 }
