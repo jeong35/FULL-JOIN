@@ -923,9 +923,9 @@ LLMOps·최신 eval
 - 추천 코디 선택 저장 모듈과 Web Push 매일 반복 예약·취소 서버를 추가했다. 프론트 담당자에게 UI를 맡기기로 해 추천/룩 상세/마이 화면 변경은 제거했다. 화면 연동 전이며 실제 전달 여부는 검증하지 않았다. 로컬 DB migration과 예약 교체·소유권 거부·취소 트랜잭션 검증은 통과했다.
 - 네이티브 알림은 현재 production 접속 형태가 Expo Web이고 신규 네이티브 빌드/실기기 검증이 필요하므로 이번 범위에서 성공으로 간주하지 않는다.
 
-현재 GitHub main에는 **코사인 A안·MATCH-03·CHAT-01/02/03·Auth/RLS·LLMOps·사진 옷장 등록 UI·local 통합 테스트·local 관리자 대시보드·승인형 release/alert**가 병합돼 있다. Auth와 사진별 영구 대화는 staging에서 실제 API/RLS 검증을 통과했지만 production에는 미배포다. 비교 학습 데이터와 추천 고도화는 아직 구현하지 않았다.
+현재 GitHub main에는 **코사인 A안·MATCH-03·Action Chatbot·Private Beta Auth/RLS·LLMOps·사진 옷장 등록·추천/알림·Analytics v2·localhost 관리자 대시보드·승인형 release/alert**가 병합돼 있다. Private Beta 인증과 Analytics v2는 production에 적용됐고 사진별 영구 대화는 계속 비활성화 상태다. 비교 학습 데이터와 ResultCard 클릭은 아직 보류한다.
 
-### 2026-11-29 Analytics v2 (로컬 구현, 원격 미적용)
+### 2026-11-29~30 Analytics v2 (Production 적용 및 P0 Hotfix 완료)
 
 Problem → 최신 추천·Action Chatbot UI와 기존 이벤트/대시보드 분모가 달라 복수 CTA 제안률이 100%를 넘거나 서로 다른 질문이 한 경로로 연결될 수 있었다.
 
@@ -935,9 +935,13 @@ Hypothesis → 추천은 `visit_id + recommendation_id`, 챗봇은 `request_id +
 
 Implementation → analytics version `2026-11-29-beta-v2`, 추천 노출/빈 결과/오류/탐색/anchor/날짜/확정 계측, 챗봇 action 필요 여부 및 실제 목적지 진입 계측, participant/team/synthetic/unclassified migration과 localhost 대시보드 필터·전용 지표를 구현했다. 과거 행과 legacy 수신 계약은 변경하지 않았다.
 
-Measurement → 신규 회귀 스크립트로 중복 추천 렌더, 여러 CTA, 서로 다른 요청, cohort 필터, property 상한을 검증한다. Result → 실제 베타 사용자 측정 전이며 미측정이다. 원격 migration·배포는 승인 전까지 수행하지 않는다.
+Measurement → 신규 회귀 스크립트로 중복 추천 렌더, 여러 CTA, 서로 다른 요청, cohort 필터, property 상한을 검증한다. Production 실제 브라우저에서 추천·챗봇 v2 이벤트 저장과 localhost 관리자 대시보드 집계를 확인했다. Result → 계측 경로는 운영 검증됐으나 실제 베타 사용자 성과는 아직 미측정이다.
 
-다음 단계는 PR #29의 CI 중복·Supabase job 격리 검증, 모바일 Auth 토큰 전달과 대화 복원/삭제 UI다. production migration과 Edge Function 배포는 별도 승인을 받아 release exact SHA로 수행한다. CHAT-03 live eval은 `docs/EVAL_CHAT03_PROPOSAL.md`의 v2 계약 승인 뒤 갱신한다. 동의·보존·철회 정책 전에는 비교 피드백을 운영에 통합하지 않으며, B안·새 대체 관계·임계값 변경도 계속 보류한다.
+P0 Hotfix → Production `user_events_event_name_check`가 서버의 113개 이벤트 중 78개만 허용했고, 이전 계정 pending 이벤트의 403이 outbox 선두를 막는 문제가 함께 있었다. migration `20261130132823`으로 CHECK를 113개 최신 허용 목록으로 교체·검증하고, outbox를 계정별로 분리하여 영구 실패 격리, 401 refresh, 일시 실패 재시도, `client_event_id` 보존을 적용했다. PR #51의 최종 main은 `d1e0322c75797e82fef05f8239de958b818f4f51`, Expo Production deployment는 `31ypi7o1lc`다. API release `cb20eca1436efe37aaaac90d60509a6989b877e3`와 notifications Function은 변경하지 않았다.
+
+잔여 검증 → `recommendation_next`는 복수 추천 후보가 생성되지 않아 실제 UI 발생을 확인하지 못했다. exact artifact 및 실제 Production smoke는 통과했지만 자동화 브라우저가 Service Worker·Cache Storage 내부 상태를 노출하지 않아 해당 범위의 엄격한 browser preflight는 미확인이다. 두 항목은 기능 완료를 되돌리는 장애가 아니라 베타 기간 잔여 검증으로 추적한다.
+
+다음 단계는 제한적 베타의 실제 시작·종료 시각과 배포 경계를 `docs/BETA_TEST_PLAN.md`에 기록하고 participant 데이터로 추천·챗봇 전환을 측정하는 것이다. 복수 추천 후보 계정에서 `recommendation_next`를 실제 UI로 검증하고 Safari/Chrome 개발자 도구에서 Service Worker·Cache Storage preflight를 보완한다. CHAT-03 live eval은 `docs/EVAL_CHAT03_PROPOSAL.md`의 v2 계약 승인 뒤 갱신한다. 동의·보존·철회 정책 전에는 비교 피드백을 운영에 통합하지 않으며, B안·새 대체 관계·임계값 변경도 계속 보류한다.
 
 ### 2026-11-26 Action-oriented Chatbot
 
