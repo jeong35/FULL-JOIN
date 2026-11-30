@@ -1,8 +1,8 @@
 # ODIT Private Beta 테스트 계획
 
-상태: 준비 중
+상태: 시작 승인됨 — 참여자 첫 사용 직전에 실제 시작 시각 기록
 
-시작 시각: 미정
+시작 시각: 미정 (`YYYY-MM-DDTHH:mm:ss+09:00`, Asia/Seoul)
 
 종료 시각: 미정
 
@@ -22,6 +22,47 @@ Kakao·Google 로그인, 공개 회원가입, 계정 이전 자동화, 정식 �
 - cohort 변경은 service-role을 사용하는 `npm run analytics:set-cohort -- <auth-uuid> <cohort>` 방식으로만 수행한다. 일반 사용자는 조회하거나 변경할 수 없다.
 - 검증용 신규 계정은 테스트 직후 `synthetic`으로 분류한다. 운영 데이터 삭제가 필요한 경우 Auth UUID와 생성 목적을 확인한 뒤 해당 synthetic 데이터만 대상으로 한다.
 - 기존 닉네임+4자리 PIN UX, JWT 기반 사용자 격리, 5회 실패·15분 잠금, 자동 가입 rate limit과 전체 상한을 유지한다.
+
+### 운영자 cohort 확인 및 변경
+
+cohort 운영은 Auth UUID를 기준으로 한다. 닉네임, PIN, access token은 명령 인자나 로그에 남기지 않는다. Production service-role key는 서버 전용 값이며 저장소, 모바일 번들, 브라우저, 채팅에 입력하지 않는다.
+
+현재 분류는 Supabase SQL Editor의 읽기 전용 쿼리로 확인한다. 행이 없는 기존 계정은 대시보드에서 `unclassified`로 취급한다.
+
+```sql
+select
+  u.id as auth_user_id,
+  coalesce(c.cohort, 'unclassified') as cohort,
+  c.updated_at
+from auth.users u
+left join public.analytics_user_cohorts c on c.user_id = u.id
+where u.id = '<AUTH_USER_UUID>'::uuid;
+```
+
+전체 분류 현황은 다음과 같이 확인한다.
+
+```sql
+select coalesce(c.cohort, 'unclassified') as cohort, count(*) as users
+from auth.users u
+left join public.analytics_user_cohorts c on c.user_id = u.id
+group by 1
+order by 1;
+```
+
+분류 변경은 저장소 루트에서 server-only 환경으로 실행한다. 아래 예시는 키를 shell history에 남기지 않고 현재 shell에만 주입한다.
+
+```bash
+export SUPABASE_URL=https://gctbcanltqgcymdlplyr.supabase.co
+read -rs "SUPABASE_SERVICE_ROLE_KEY?Production service-role key: "; export SUPABASE_SERVICE_ROLE_KEY; echo
+
+npm run analytics:set-cohort -- <AUTH_USER_UUID> team
+# 또는
+npm run analytics:set-cohort -- <AUTH_USER_UUID> synthetic
+
+unset SUPABASE_SERVICE_ROLE_KEY SUPABASE_URL
+```
+
+명령은 Auth 사용자의 존재를 확인한 뒤 `analytics_user_cohorts`만 upsert한다. `participant | team | synthetic | unclassified`만 허용하며 사용자 데이터나 과거 이벤트를 이동·삭제·재귀속하지 않는다. 변경 후 위 읽기 쿼리와 localhost 관리자 대시보드의 사용자 유형 필터로 결과를 확인한다.
 
 ## 핵심 시나리오
 
@@ -70,6 +111,33 @@ CTA를 선택하지 않은 행동, 관측 기간 종료, 이벤트 누락을 사
 
 실패 시 DB migration, API, Expo를 계층별로 구분하여 이전 정상 버전으로 복구한다. DB migration은 Edge Function 롤백만으로 되돌리지 않으며 적용 전 백업과 역방향 SQL 가능 여부를 별도로 기록한다.
 
+## 2026-11-30 Production 베타 시작 기준선
+
+- 최종 main: `d1e0322c75797e82fef05f8239de958b818f4f51`
+- P0 기능 커밋: `ccf60ec07d9135df04539f889c45796407250443`, PR `#51`
+- Production API: 기존 release `cb20eca1436efe37aaaac90d60509a6989b877e3` 유지. 이번 Hotfix에서 API와 notifications Function은 재배포하지 않았다.
+- Production DB: `20261130132823_align_user_events_event_name_check.sql` 적용. 서버 `EVENT_NAMES`와 CHECK constraint가 113/113개로 일치하고 기존 행 validation을 통과했다.
+- Expo Production: deployment `31ypi7o1lc`, 이전 복구 후보 `vjbhen8a9a`
+- 실제 브라우저에서 추천·챗봇 v2 이벤트 저장과 localhost 관리자 대시보드의 추천/Action 퍼널, analytics version 필터, synthetic 기본 제외를 확인했다.
+- 기존 사용자 데이터와 과거 이벤트는 수정·삭제·재귀속하지 않았다.
+
+Outbox Hotfix는 legacy outbox를 계정별로 분리하고 현재 JWT 계정의 이벤트만 보낸다. 400/403 영구 실패는 격리하고 401은 공통 token refresh, 5xx·network 실패는 재시도한다. 실패한 다른 계정 이벤트가 현재 계정 이벤트를 막지 않으며 `client_event_id`를 보존한다.
+
+잔여 검증은 다음과 같다.
+
+- `recommendation_next`: 운영 synthetic 계정에서 저장 사진과 옷장 조합을 늘려도 한 시점의 추천 후보가 하나만 생성되어 실제 “다음 추천” 컨트롤이 나타나지 않았다. 복수 추천 후보가 실제로 생성되는 계정에서 UI 조작 → HTTP 성공 → `user_events` 저장 → 대시보드의 다른 조합 탐색률 반영을 확인한다. 이벤트를 직접 INSERT해 완료 처리하지 않는다.
+- Browser preflight: exact SHA artifact preflight, Production/immutable URL HTML hash 일치, 실제 UI smoke는 통과했다. 사용한 브라우저 자동화 환경이 `navigator.serviceWorker`, Cache Storage 내부 상태를 노출하지 않아 Service Worker·Cache Storage의 엄격한 내부 검사는 미확인이다. 기능 결함으로 단정하지 않고 실제 Safari/Chrome 개발자 도구에서 bundle URL, Network 목적지, SW version/cache를 다음 점검 때 기록한다.
+
 ## 종료와 결과 기록
 
-베타 시작·종료 시각은 팀이 참여자 모집 일정을 확정한 뒤 기록한다. 종료 후 표본 수, 분자·분모, 관측 기간, 장애·데이터 누락, 정성 피드백을 함께 보고한다. 측정되지 않은 개선 효과는 `미측정`으로 남긴다.
+참여자에게 접속 링크를 전달하기 직전 이 문서의 `시작 시각`에 KST offset을 포함한 ISO-8601 시각을 기록한다. 예: `2026-12-01T09:00:00+09:00`. 동시에 main SHA, API release SHA, Expo deployment ID, analytics version, participant 수를 시작 기준선으로 남긴다.
+
+종료 시에도 같은 형식으로 `종료 시각`을 기록하고, 관리자 대시보드 조회 범위를 `[시작 시각, 종료 시각)`으로 고정한다. 연장·일시 중단이 있으면 원래 값을 덮어쓰지 않고 아래 형식으로 구간을 추가한다.
+
+```text
+- 구간 1: <KST 시작> 이상, <KST 종료> 미만 — 정상 운영
+- 제외 구간: <KST 시작> 이상, <KST 종료> 미만 — 장애/내부 시연/데이터 품질 사유
+- 배포 경계: <KST 시각> — main/API/Expo SHA 또는 deployment 변경
+```
+
+종료 후 표본 수, 분자·분모, 관측 기간, 장애·데이터 누락, cohort 변경 이력, 정성 피드백을 함께 보고한다. 측정되지 않은 개선 효과는 `미측정`으로 남긴다. 원시 이벤트와 기존 사용자 데이터는 보존하며 기간 표시를 위해 과거 행을 수정하지 않는다.
