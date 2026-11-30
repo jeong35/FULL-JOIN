@@ -47,7 +47,7 @@ type ErrorBody = { error?: { code?: string; message?: string; field?: string } }
 
 let refreshInFlight: Promise<string | null> | null = null;
 
-async function accessToken(forceRefresh = false): Promise<string | null> {
+export async function accessTokenForRequest(forceRefresh = false): Promise<string | null> {
   const token = currentAccessToken();
   if (!forceRefresh && token !== null && authExpiresAt() > Math.floor(Date.now() / 1000) + 60) return token;
   const refreshToken = currentRefreshToken();
@@ -80,7 +80,7 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: strin
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    const token = await accessToken();
+    const token = await accessTokenForRequest();
     response = await fetch(`${API_URL}${path}`, {
       method,
       headers: {
@@ -103,7 +103,7 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: strin
     // 본문이 JSON이 아니면 아래에서 상태 코드로만 판단한다.
   }
   if (response.status === 401 && !retried && currentRefreshToken() !== null) {
-    const refreshed = await accessToken(true);
+    const refreshed = await accessTokenForRequest(true);
     if (refreshed !== null) return await request<T>(method, path, body, timeoutMs, true);
     logout();
   }
@@ -274,7 +274,7 @@ export async function cutoutPhoto(dataUrl: string): Promise<CutoutResult> {
   const timer = setTimeout(() => controller.abort(), 40_000);
   let response: Response;
   try {
-    const token = await accessToken();
+    const token = await accessTokenForRequest();
     response = await fetch(`${API_URL}/wardrobe/cutout`, {
       method: 'POST', body: form, signal: controller.signal,
       headers: token === null ? undefined : { authorization: `Bearer ${token}` },
