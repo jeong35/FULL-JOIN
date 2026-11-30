@@ -1,5 +1,5 @@
-import { router, useFocusEffect, useIsFocused } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
@@ -12,6 +12,7 @@ import { CHAT_BUTTON_SIZE, TAB_BAR_GAP, TAB_BAR_HEIGHT, useTabBarBottom, useTabS
 import { TabScreen } from '@/components/TabScreen';
 import { SmallWhiteButton, TextTabs } from '@/components/ui';
 import { kindLabel, SLOTS, type Slot } from '@/data/catalog';
+import { markChatActionNavigation } from '@/data/chatActionTracking';
 import { track } from '@/data/events';
 import { useHintOpen, useShowingHint } from '@/data/hints';
 import { pickPhotos, startPhotoBatch } from '@/data/photoAdd';
@@ -34,6 +35,7 @@ const GRID_COLUMN_GAP = 2;
 const TILE_COLORS = [colors.line, '#E4E1EC'] as const;
 
 export default function ClosetScreen() {
+  const { action_id, chat_action_type } = useLocalSearchParams<{ action_id?: string; chat_action_type?: string }>();
   const wardrobeState = useWardrobeState();
   const wardrobe = wardrobeState.data;
   // 11/26 떠 있는 탭바: 맨 아래 여백·아래 말풍선 자리를 탭바 기준으로.
@@ -69,6 +71,10 @@ export default function ClosetScreen() {
   const showAfterClosetHint = hintable && wardrobe.length > 0 && afterClosetHintOpen
     && archive.status === 'ready' && archive.data.length === 0;
   const showSwipeHint = hintable && photoCount > 0 && swipeHintOpen && !showAfterClosetHint;
+
+  useEffect(() => {
+    markChatActionNavigation(action_id, chat_action_type, 'wardrobe');
+  }, [action_id, chat_action_type]);
 
   // 다른 탭으로 가면 편집을 끝낸다. 저장한 사진이 있는지(아래 말풍선)는 홈을 안 거쳐도 알 수 있게 받아 둔다.
   useFocusEffect(

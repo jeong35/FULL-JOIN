@@ -360,9 +360,11 @@ export function postChat(
   styleImageId: string | null,
   message: string,
   history: { role: 'user' | 'assistant'; content: string }[] = [],
+  requestId?: string,
 ): Promise<ChatResult> {
   return request<ChatResult>('POST', '/chat', {
     user_id: userId(),
+    ...(requestId === undefined ? {} : { request_id: requestId }),
     ...(styleImageId === null ? {} : { style_image_id: styleImageId }),
     message,
     history,

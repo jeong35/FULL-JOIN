@@ -166,6 +166,10 @@ export function actionChatRequiresLlm(intents: readonly ActionChatIntent[]): boo
   return intents.includes("general_question");
 }
 
+export function actionChatRequiresAction(intents: readonly ActionChatIntent[]): boolean {
+  return intents.some((intent) => intent !== "general_question" && intent !== "out_of_scope" && intent !== "notify_new_style");
+}
+
 export type CompatibleStyleItem = ItemForGapAnalysis & { item_id: string };
 export type CompatibleStyle = { id: string; items: readonly CompatibleStyleItem[] };
 

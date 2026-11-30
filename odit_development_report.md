@@ -925,6 +925,18 @@ LLMOps·최신 eval
 
 현재 GitHub main에는 **코사인 A안·MATCH-03·CHAT-01/02/03·Auth/RLS·LLMOps·사진 옷장 등록 UI·local 통합 테스트·local 관리자 대시보드·승인형 release/alert**가 병합돼 있다. Auth와 사진별 영구 대화는 staging에서 실제 API/RLS 검증을 통과했지만 production에는 미배포다. 비교 학습 데이터와 추천 고도화는 아직 구현하지 않았다.
 
+### 2026-11-29 Analytics v2 (로컬 구현, 원격 미적용)
+
+Problem → 최신 추천·Action Chatbot UI와 기존 이벤트/대시보드 분모가 달라 복수 CTA 제안률이 100%를 넘거나 서로 다른 질문이 한 경로로 연결될 수 있었다.
+
+Behavioral Evidence → 추천 화면은 확정만 기록했고 실제 노출·후보 없음·다른 조합·특정 옷 선택이 없었다. 챗봇 legacy/new 이벤트가 동시에 전송되고 기존 집계는 이벤트 횟수 또는 사용자 시간순으로 연결했다.
+
+Hypothesis → 추천은 `visit_id + recommendation_id`, 챗봇은 `request_id + action_id`, 사용자는 서버 관리 cohort로 연결하면 UI를 바꾸지 않고 정확한 전환 분모를 만들 수 있다.
+
+Implementation → analytics version `2026-11-29-beta-v2`, 추천 노출/빈 결과/오류/탐색/anchor/날짜/확정 계측, 챗봇 action 필요 여부 및 실제 목적지 진입 계측, participant/team/synthetic/unclassified migration과 localhost 대시보드 필터·전용 지표를 구현했다. 과거 행과 legacy 수신 계약은 변경하지 않았다.
+
+Measurement → 신규 회귀 스크립트로 중복 추천 렌더, 여러 CTA, 서로 다른 요청, cohort 필터, property 상한을 검증한다. Result → 실제 베타 사용자 측정 전이며 미측정이다. 원격 migration·배포는 승인 전까지 수행하지 않는다.
+
 다음 단계는 PR #29의 CI 중복·Supabase job 격리 검증, 모바일 Auth 토큰 전달과 대화 복원/삭제 UI다. production migration과 Edge Function 배포는 별도 승인을 받아 release exact SHA로 수행한다. CHAT-03 live eval은 `docs/EVAL_CHAT03_PROPOSAL.md`의 v2 계약 승인 뒤 갱신한다. 동의·보존·철회 정책 전에는 비교 피드백을 운영에 통합하지 않으며, B안·새 대체 관계·임계값 변경도 계속 보류한다.
 
 ### 2026-11-26 Action-oriented Chatbot

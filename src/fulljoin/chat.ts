@@ -16,6 +16,9 @@ export const chatHistoryMessageSchema = z.object({
 
 export const chatInputSchema = z.object({
   user_id: z.string().trim().min(1),
+  // v2 clients create this before sending so request/response analytics can be joined.
+  // Older clients may omit it and the server will generate one.
+  request_id: z.string().uuid().optional(),
   // 사진은 선택 컨텍스트다. 기존 클라이언트의 문자열 계약은 그대로 허용한다.
   style_image_id: z.string().trim().min(1).nullable().optional(),
   message: z.string().trim().min(1).max(500),

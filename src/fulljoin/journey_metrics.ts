@@ -5,6 +5,7 @@ import {
   type MetricsRange,
   type WardrobeCountRow,
 } from "./admin_metrics.ts";
+import { normalizeAnalyticsEvents, type UserCohort } from "./analytics_normalization.ts";
 
 export type JourneyUnit = "user" | "session";
 export type JourneyCohort = "all" | "new" | "returning";
@@ -19,6 +20,7 @@ export type JourneyOptions = {
   appVersion: string | null;
   analyticsVersion: string | null;
   cohort: JourneyCohort;
+  userCohort?: UserCohort | "all";
 };
 
 type NormalizedEvent = AnalyticsEventRow & {
@@ -36,7 +38,6 @@ type FunnelDefinition = {
 };
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1_000;
-const CLIENT_CLOCK_TOLERANCE_MS = 24 * 60 * 60 * 1_000;
 const MAX_TIMELINES_PER_NODE = 12;
 const DETAIL_PROPERTY_KEYS = new Set([
   "screen", "place", "via", "recommendation_type", "action", "error_code",
@@ -109,9 +110,8 @@ const FUNNELS: readonly FunnelDefinition[] = [
     key: "recommendation",
     label: "추천·코디 선택",
     stages: [
-      { key: "view", label: "추천 진입", matches: ["recommendation_view"] },
-      { key: "click", label: "추천 선택", matches: ["recommendation_item_click"] },
-      { key: "combo", label: "코디 상세", matches: ["recommendation_combo_view"] },
+      { key: "entry", label: "추천 화면 진입", matches: ["screen:recommend"] },
+      { key: "view", label: "추천 실제 노출", matches: ["recommendation_view"] },
       { key: "choice", label: "코디 확정", matches: ["recommendation_choice"] },
     ],
   },
@@ -128,22 +128,6 @@ const FUNNELS: readonly FunnelDefinition[] = [
     ],
   },
 ];
-
-function parseTimestamp(value: string | null): number | null {
-  if (value === null) return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function effectiveTimestamp(event: AnalyticsEventRow): { point: number; source: "client_ts" | "received_at" } | null {
-  const received = parseTimestamp(event.received_at);
-  if (received === null) return null;
-  const client = parseTimestamp(event.client_ts);
-  if (client !== null && Math.abs(client - received) <= CLIENT_CLOCK_TOLERANCE_MS) {
-    return { point: client, source: "client_ts" };
-  }
-  return { point: received, source: "received_at" };
-}
 
 function eventKey(event: AnalyticsEventRow): string {
   if (event.name === "screen_view" && typeof event.props.screen === "string" && event.props.screen.length > 0) {
@@ -164,41 +148,12 @@ function stringProp(event: AnalyticsEventRow, key: string): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function deduplicate(events: readonly AnalyticsEventRow[]): AnalyticsEventRow[] {
-  const seenClientIds = new Set<string>();
-  const seenFallback = new Set<string>();
-  const output: AnalyticsEventRow[] = [];
-  for (const event of events) {
-    const clientId = stringProp(event, "client_event_id");
-    if (clientId !== null) {
-      if (seenClientIds.has(clientId)) continue;
-      seenClientIds.add(clientId);
-    } else {
-      const fallback = [event.device_id, event.session_id, event.user_id ?? "", event.name,
-        event.client_ts ?? "", event.received_at, JSON.stringify(event.props)].join("\u0000");
-      if (seenFallback.has(fallback)) continue;
-      seenFallback.add(fallback);
-    }
-    output.push(event);
-  }
-  return output;
-}
-
 function normalize(events: readonly AnalyticsEventRow[]): NormalizedEvent[] {
-  const normalized = deduplicate(events).flatMap((event, sourceIndex) => {
-    const effective = effectiveTimestamp(event);
-    if (effective === null) return [];
-    return [{
+  const normalized = normalizeAnalyticsEvents(events).map((event) => ({
       ...event,
-      effective_at: effective.point,
-      clock_source: effective.source,
       key: eventKey(event),
-      source_index: sourceIndex,
       analysis_session_id: "",
-    }];
-  }).sort((left, right) => left.effective_at - right.effective_at ||
-    Date.parse(left.received_at) - Date.parse(right.received_at) ||
-    left.name.localeCompare(right.name) || left.source_index - right.source_index);
+    }));
 
   const lastByRawSession = new Map<string, { point: number; segment: number }>();
   for (const event of normalized) {
@@ -310,7 +265,8 @@ function filterEvents(
 ): { allEligible: NormalizedEvent[]; selected: NormalizedEvent[] } {
   const from = Date.parse(range.from);
   const to = Date.parse(range.to);
-  const base = normalized.filter((event) => options.includeTests || !isTestEvent(event));
+  const base = normalized.filter((event) => (options.includeTests || !isTestEvent(event)) &&
+    (options.userCohort === undefined || options.userCohort === "all" || (event.user_cohort ?? "unclassified") === options.userCohort));
   const firstByUser = new Map<string, number>();
   for (const event of base) {
     if (event.user_id === null) continue;
@@ -628,39 +584,211 @@ function buildActions(events: readonly NormalizedEvent[]) {
 }
 
 function buildChatActionMetrics(events: readonly NormalizedEvent[]) {
-  const count = (name: string) => events.filter((event) => event.name === name).length;
-  const sent = count("chat_message_sent") || count("chat_send");
-  const classified = count("chat_intent_classified");
-  const responses = count("chat_response_received") || count("chat_response_done");
-  const impressions = count("chat_action_impression");
-  const clicks = count("chat_action_clicked");
-  const navigations = count("chat_action_navigation_success");
-  const completions = count("chat_action_completed");
-  const failures = count("chat_action_failed");
-  const grouped = (name: string, property: string) => {
-    const values = new Map<string, number>();
-    for (const event of events.filter((entry) => entry.name === name)) {
-      const value = stringProp(event, property) ?? "unknown";
-      values.set(value, (values.get(value) ?? 0) + 1);
+  const requestId = (event: NormalizedEvent) => stringProp(event, "request_id");
+  const actionId = (event: NormalizedEvent) => stringProp(event, "action_id");
+  const requestEvents = events.filter((event) => requestId(event) !== null);
+  const requestIds = (names: readonly string[]) => new Set(requestEvents.filter((event) => names.includes(event.name)).map((event) => requestId(event)!));
+  const sentIds = requestIds(["chat_message_sent"]);
+  const responseIds = requestIds(["chat_response_received"]);
+  const classifiedIds = requestIds(["chat_intent_classified"]);
+  const impressionRequestIds = requestIds(["chat_action_impression"]);
+  const requiredResponseIds = new Set(requestEvents.filter((event) => event.name === "chat_response_received" && event.props.action_required === true).map((event) => requestId(event)!));
+  const actionEvents = events.filter((event) => actionId(event) !== null);
+  const actionIds = (name: string) => new Set(actionEvents.filter((event) => event.name === name).map((event) => actionId(event)!));
+  const impressionIds = actionIds("chat_action_impression");
+  const clickIds = actionIds("chat_action_clicked");
+  const navigationIds = actionIds("chat_action_navigation_success");
+  const completionIds = actionIds("chat_action_completed");
+  const failureIds = actionIds("chat_action_failed");
+  const intersectCount = (left: ReadonlySet<string>, right: ReadonlySet<string>) => [...left].filter((value) => right.has(value)).length;
+  const intentCounts = new Map<string, Set<string>>();
+  for (const event of requestEvents.filter((entry) => entry.name === "chat_intent_classified")) {
+    const id = requestId(event)!;
+    for (const property of ["intent_primary", "intent_secondary", "intent"]) {
+      const intent = stringProp(event, property);
+      if (intent === null) continue;
+      const ids = intentCounts.get(intent) ?? new Set<string>();
+      ids.add(id);
+      intentCounts.set(intent, ids);
     }
-    return [...values].map(([key, value]) => ({ key, count: value })).sort((left, right) => right.count - left.count || left.key.localeCompare(right.key));
-  };
+  }
+  const actionTypes = new Map<string, { impressions: Set<string>; clicks: Set<string>; navigations: Set<string>; completions: Set<string> }>();
+  for (const event of actionEvents) {
+    const type = stringProp(event, "action_type") ?? "unknown";
+    const values = actionTypes.get(type) ?? { impressions: new Set(), clicks: new Set(), navigations: new Set(), completions: new Set() };
+    const id = actionId(event)!;
+    if (event.name === "chat_action_impression") values.impressions.add(id);
+    if (event.name === "chat_action_clicked") values.clicks.add(id);
+    if (event.name === "chat_action_navigation_success") values.navigations.add(id);
+    if (event.name === "chat_action_completed") values.completions.add(id);
+    actionTypes.set(type, values);
+  }
+  const legacyQuestions = events.filter((event) => event.name === "chat_send" && requestId(event) === null).length;
+  const legacyResponses = events.filter((event) => event.name === "chat_response_done" && requestId(event) === null).length;
   return {
-    questions: sent,
-    classified,
-    responses,
-    action_impressions: impressions,
-    action_clicks: clicks,
-    navigation_successes: navigations,
-    completions,
-    failures,
-    response_success_rate_pct: percentage(responses, sent),
-    action_offer_rate_pct: percentage(impressions, responses),
-    action_click_rate_pct: percentage(clicks, impressions),
-    navigation_success_rate_pct: percentage(navigations, clicks),
-    completion_rate_pct: percentage(completions, clicks),
-    by_intent: grouped("chat_intent_classified", "intent"),
-    by_action: grouped("chat_action_clicked", "action_type"),
+    questions: sentIds.size,
+    classified: classifiedIds.size,
+    responses: responseIds.size,
+    responses_with_actions: intersectCount(responseIds, impressionRequestIds),
+    action_required_responses: requiredResponseIds.size,
+    action_required_with_actions: intersectCount(requiredResponseIds, impressionRequestIds),
+    action_impressions: impressionIds.size,
+    action_clicks: intersectCount(clickIds, impressionIds),
+    navigation_successes: intersectCount(navigationIds, clickIds),
+    completions: intersectCount(completionIds, clickIds),
+    failures: failureIds.size,
+    response_success_rate_pct: percentage(intersectCount(responseIds, sentIds), sentIds.size),
+    action_offer_rate_pct: percentage(intersectCount(responseIds, impressionRequestIds), responseIds.size),
+    required_action_offer_rate_pct: percentage(intersectCount(requiredResponseIds, impressionRequestIds), requiredResponseIds.size),
+    action_click_rate_pct: percentage(intersectCount(clickIds, impressionIds), impressionIds.size),
+    navigation_success_rate_pct: percentage(intersectCount(navigationIds, clickIds), clickIds.size),
+    completion_rate_pct: percentage(intersectCount(completionIds, clickIds), clickIds.size),
+    by_intent: [...intentCounts].map(([key, ids]) => ({ key, count: ids.size })).sort((left, right) => right.count - left.count || left.key.localeCompare(right.key)),
+    by_action: [...actionTypes].map(([key, values]) => ({
+      key,
+      impressions: values.impressions.size,
+      clicks: intersectCount(values.clicks, values.impressions),
+      navigations: intersectCount(values.navigations, values.clicks),
+      completions: intersectCount(values.completions, values.clicks),
+      click_rate_pct: percentage(intersectCount(values.clicks, values.impressions), values.impressions.size),
+      completion_rate_pct: percentage(intersectCount(values.completions, values.clicks), values.clicks.size),
+    })).sort((left, right) => right.impressions - left.impressions || left.key.localeCompare(right.key)),
+    legacy_unlinked: { questions: legacyQuestions, responses: legacyResponses },
+    linkage_rule: "v2는 request_id/action_id로만 연결하며, legacy 중복 이벤트는 별도 미연결 수치로 보존",
+  };
+}
+
+function buildChatRequestFunnel(events: readonly NormalizedEvent[]) {
+  const id = (event: NormalizedEvent, key: string) => stringProp(event, key);
+  const requestIds = (name: string) => new Set(events.filter((event) => event.name === name && id(event, "request_id") !== null).map((event) => id(event, "request_id")!));
+  const sent = requestIds("chat_message_sent");
+  const classified = new Set([...requestIds("chat_intent_classified")].filter((value) => sent.has(value)));
+  const responses = new Set([...requestIds("chat_response_received")].filter((value) => classified.has(value)));
+  const impressionRequest = requestIds("chat_action_impression");
+  const actionRequest = new Map<string, string>();
+  for (const event of events.filter((entry) => entry.name === "chat_action_impression")) {
+    const actionId = id(event, "action_id");
+    const requestId = id(event, "request_id");
+    if (actionId !== null && requestId !== null && responses.has(requestId)) actionRequest.set(actionId, requestId);
+  }
+  const requestsForActionEvent = (name: string) => new Set(events.filter((event) => event.name === name).flatMap((event) => {
+    const actionId = id(event, "action_id");
+    const requestId = actionId === null ? null : actionRequest.get(actionId);
+    return requestId === undefined || requestId === null ? [] : [requestId];
+  }));
+  const offered = new Set([...impressionRequest].filter((value) => responses.has(value)));
+  const clicked = new Set([...requestsForActionEvent("chat_action_clicked")].filter((value) => offered.has(value)));
+  const navigated = new Set([...requestsForActionEvent("chat_action_navigation_success")].filter((value) => clicked.has(value)));
+  const completed = new Set([...requestsForActionEvent("chat_action_completed")].filter((value) => navigated.has(value)));
+  const definitions = [
+    ["send", "질문 전송", sent], ["intent", "의도 분류", classified], ["response", "응답 성공", responses],
+    ["offer", "Action 제안", offered], ["click", "CTA 클릭", clicked], ["navigation", "화면 이동", navigated],
+    ["complete", "목표 행동 완료", completed],
+  ] as const;
+  const first = sent.size;
+  return {
+    key: "chat",
+    label: "챗봇 목표 행동",
+    order_rule: "request_id로 질문·응답을 연결하고, impression의 request_id/action_id를 통해 클릭·이동·완료를 같은 요청에만 연결",
+    stages: definitions.map(([key, label, values], index) => {
+      const previous = index === 0 ? values : definitions[index - 1]![2];
+      return {
+        key, label, users: values.size, previous_users: previous.size,
+        conversion_from_previous_pct: index === 0 ? null : percentage(values.size, previous.size),
+        cumulative_conversion_pct: percentage(values.size, first),
+        not_reached_from_previous: index === 0 ? 0 : Math.max(0, previous.size - values.size),
+        dropoff_from_previous_pct: index === 0 || previous.size === 0 ? null : Number((100 - (percentage(values.size, previous.size) ?? 0)).toFixed(1)),
+        median_elapsed_ms: null,
+      };
+    }),
+  };
+}
+
+function buildRecommendationMetrics(events: readonly NormalizedEvent[]) {
+  const prop = (event: NormalizedEvent, key: string) => stringProp(event, key);
+  const views = events.filter((event) => event.name === "recommendation_view" && prop(event, "visit_id") !== null && prop(event, "recommendation_id") !== null);
+  const uniqueViews = new Map<string, NormalizedEvent>();
+  for (const event of views) uniqueViews.set(`${prop(event, "visit_id")}:${prop(event, "recommendation_id")}:${event.props.position ?? ""}`, event);
+  const exposures = [...uniqueViews.values()];
+  const exposureVisits = new Set(exposures.map((event) => prop(event, "visit_id")!));
+  const choices = events.filter((event) => event.name === "recommendation_choice" && prop(event, "visit_id") !== null && prop(event, "recommendation_id") !== null);
+  const matchedChoices = choices.filter((choice) => exposures.some((view) => prop(view, "visit_id") === prop(choice, "visit_id") &&
+    prop(view, "recommendation_id") === prop(choice, "recommendation_id") && view.effective_at <= choice.effective_at));
+  const choiceVisits = new Set(matchedChoices.map((event) => prop(event, "visit_id")!));
+  const firstExposureVisits = new Set(exposures.filter((event) => event.props.position === 1).map((event) => prop(event, "visit_id")!));
+  const firstChoices = new Set(matchedChoices.filter((event) => event.props.position === 1 && event.props.next_count === 0).map((event) => prop(event, "visit_id")!));
+  const nextVisits = new Set(events.filter((event) => event.name === "recommendation_next" && prop(event, "visit_id") !== null).map((event) => prop(event, "visit_id")!));
+  const emptyVisits = new Set(events.filter((event) => event.name === "recommendation_empty" && prop(event, "visit_id") !== null).map((event) => prop(event, "visit_id")!));
+  const failedVisits = new Set(events.filter((event) => event.name === "recommendation_failed" && prop(event, "visit_id") !== null).map((event) => prop(event, "visit_id")!));
+  const elapsed = matchedChoices.flatMap((choice) => {
+    const view = exposures.find((candidate) => prop(candidate, "visit_id") === prop(choice, "visit_id") && prop(candidate, "recommendation_id") === prop(choice, "recommendation_id"));
+    return view === undefined ? [] : [Math.max(0, choice.effective_at - view.effective_at)];
+  });
+  const typeRows = new Map<string, { views: Set<string>; choices: Set<string> }>();
+  for (const view of exposures) {
+    const type = prop(view, "recommendation_type") ?? "unknown";
+    const row = typeRows.get(type) ?? { views: new Set(), choices: new Set() };
+    row.views.add(prop(view, "visit_id")!);
+    typeRows.set(type, row);
+  }
+  for (const choice of matchedChoices) {
+    const type = prop(choice, "recommendation_type") ?? "unknown";
+    const row = typeRows.get(type) ?? { views: new Set(), choices: new Set() };
+    row.choices.add(prop(choice, "visit_id")!);
+    typeRows.set(type, row);
+  }
+  const screenViewEntries = new Set(events.filter((event) => event.key === "screen:recommend").map((event) => `${event.user_id ?? event.device_id}:${event.analysis_session_id}`));
+  const resolvedVisits = new Set([...exposureVisits, ...emptyVisits, ...failedVisits]);
+  return {
+    screen_entries: resolvedVisits.size,
+    screen_view_entries: screenViewEntries.size,
+    exposure_visits: exposureVisits.size,
+    choice_visits: choiceVisits.size,
+    result_rate_pct: percentage(exposureVisits.size, resolvedVisits.size),
+    acceptance_rate_pct: percentage(choiceVisits.size, exposureVisits.size),
+    first_recommendation_choices: firstChoices.size,
+    first_recommendation_denominator: firstExposureVisits.size,
+    first_recommendation_acceptance_rate_pct: percentage(firstChoices.size, firstExposureVisits.size),
+    explored_next_visits: nextVisits.size,
+    explored_next_rate_pct: percentage([...nextVisits].filter((visit) => exposureVisits.has(visit)).length, exposureVisits.size),
+    empty_visits: emptyVisits.size,
+    empty_rate_pct: percentage(emptyVisits.size, exposureVisits.size + emptyVisits.size),
+    failed_visits: failedVisits.size,
+    median_exposure_to_choice_ms: median(elapsed),
+    average_exposure_to_choice_ms: elapsed.length === 0 ? null : Math.round(elapsed.reduce((sum, value) => sum + value, 0) / elapsed.length),
+    by_type: [...typeRows].map(([type, row]) => ({
+      type,
+      exposure_visits: row.views.size,
+      choice_visits: [...row.choices].filter((visit) => row.views.has(visit)).length,
+      acceptance_rate_pct: percentage([...row.choices].filter((visit) => row.views.has(visit)).length, row.views.size),
+    })).sort((left, right) => right.exposure_visits - left.exposure_visits || left.type.localeCompare(right.type)),
+  };
+}
+
+function buildRecommendationFunnel(events: readonly NormalizedEvent[]) {
+  const visit = (event: NormalizedEvent) => stringProp(event, "visit_id");
+  const recommendation = (event: NormalizedEvent) => stringProp(event, "recommendation_id");
+  const views = events.filter((event) => event.name === "recommendation_view" && visit(event) !== null && recommendation(event) !== null);
+  const entries = new Set(events.filter((event) => ["recommendation_view", "recommendation_empty", "recommendation_failed"].includes(event.name) && visit(event) !== null).map((event) => visit(event)!));
+  const exposed = new Set(views.map((event) => visit(event)!));
+  const chosen = new Set(events.filter((event) => event.name === "recommendation_choice" && visit(event) !== null && recommendation(event) !== null &&
+    views.some((view) => visit(view) === visit(event) && recommendation(view) === recommendation(event) && view.effective_at <= event.effective_at)).map((event) => visit(event)!));
+  const stages = [["entry", "추천 화면 진입", entries], ["view", "추천 실제 노출", exposed], ["choice", "코디 확정", chosen]] as const;
+  return {
+    key: "recommendation",
+    label: "추천·코디 선택",
+    order_rule: "visit_id로 화면 이용을 묶고 같은 recommendation_id의 실제 노출 뒤 확정만 인정",
+    stages: stages.map(([key, label, values], index) => {
+      const previous = index === 0 ? values : stages[index - 1]![2];
+      return {
+        key, label, users: values.size, previous_users: previous.size,
+        conversion_from_previous_pct: index === 0 ? null : percentage(values.size, previous.size),
+        cumulative_conversion_pct: percentage(values.size, entries.size),
+        not_reached_from_previous: index === 0 ? 0 : Math.max(0, previous.size - values.size),
+        dropoff_from_previous_pct: index === 0 || previous.size === 0 ? null : Number((100 - (percentage(values.size, previous.size) ?? 0)).toFixed(1)),
+        median_elapsed_ms: null,
+      };
+    }),
   };
 }
 
@@ -727,6 +855,10 @@ export function analyzeJourneys(
     (options.platform === null || event.platform === options.platform) &&
     (options.appVersion === null || stringProp(event, "app_version") === options.appVersion) &&
     (options.analyticsVersion === null || stringProp(event, "analytics_version") === options.analyticsVersion));
+  const sequentialFunnels = buildSequentialFunnels(selected).map((funnel) =>
+    funnel.key === "chat" ? buildChatRequestFunnel(selected)
+      : funnel.key === "recommendation" ? buildRecommendationFunnel(selected)
+        : funnel);
   return {
     range,
     timezone: "Asia/Seoul",
@@ -743,9 +875,10 @@ export function analyzeJourneys(
     daily_active_users: buildDailyActiveUsers(selected),
     boolean_funnel: buildBooleanFunnel(selected),
     journey: buildJourney(selected, options),
-    sequential_funnels: buildSequentialFunnels(selected),
+    sequential_funnels: sequentialFunnels,
     actions: buildActions(selected),
     chat_action_metrics: buildChatActionMetrics(selected),
+    recommendation_metrics: buildRecommendationMetrics(selected),
     retention: buildRetention(retentionEvents, range),
     notification_metrics: buildNotificationMetrics(selected, range),
     selected_event_count: selected.length,

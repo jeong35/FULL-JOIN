@@ -13,6 +13,7 @@ import { BookmarkIcon } from '@/components/Icons';
 import { BackButton, InfoBar, SmallWhiteButton } from '@/components/ui';
 import { errorMessage, postItemDecision } from '@/data/api';
 import { completeChatAction } from '@/data/chatActionTracking';
+import { setPendingChatEntrySource } from '@/data/chatEntry';
 import { kindLabel, type Kind } from '@/data/catalog';
 import { track } from '@/data/events';
 import { markHintDone, useHintOpen } from '@/data/hints';
@@ -382,7 +383,10 @@ function ResultBody({ imageId, result }: { imageId: string; result: HeartResult 
             text="더 궁금한 건 챗봇에게 이 사진으로 물어볼 수 있어요"
             actionLabel="챗봇에 물어보기"
             tail="none"
-            onPress={() => router.push({ pathname: '/chat', params: { image: imageId } })}
+            onPress={() => {
+              setPendingChatEntrySource('comparison');
+              router.push({ pathname: '/chat', params: { image: imageId } });
+            }}
             style={styles.hint}
           />
         )}

@@ -3,7 +3,7 @@
 ## 범위와 보안
 
 - 실행 위치: `admin-dashboard/`, 로컬 데이터는 `npm run dashboard:local`, 운영 읽기는 `npm run dashboard:production`
-- 데이터: 선택한 Supabase의 `user_events`, `wardrobe_items`, `llm_operation_metrics`
+- 데이터: 선택한 Supabase의 `user_events`, `wardrobe_items`, `llm_operation_metrics`, `analytics_user_cohorts`
 - 시간대: 모든 일·주 구간과 날짜 표시는 `Asia/Seoul`
 - 기간: 일별·주별 빠른 선택과 사용자 지정 시작/종료일, 최대 366일
 - 보안: 두 모드 모두 `127.0.0.1`에만 bind한다. service-role 키는 서버 프로세스에만 있고 브라우저 bundle/API 응답에는 없다. 운영 모드는 별도 32자 이상 관리자 bearer token도 요구한다.
@@ -45,7 +45,7 @@ npm run dashboard:production
 - **Historical Recovery:** 2026-11-12~18의 `persisted_action` 복원 집계. 정상 이벤트와 합치지 않는다.
 - **LLMOps:** 기존 비용·지연·오류·fallback·grounded·release 집계를 유지한다.
 
-공통 필터는 KST 날짜, 신규/재방문 코호트, 플랫폼, 앱 버전, analytics version, 테스트 사용자 포함 여부다. Journey에는 시작 이벤트·깊이·집계 단위·희귀 경로 최소 빈도가 추가된다.
+공통 필터는 KST 날짜, 신규/재방문 코호트, 사용자 유형, 플랫폼, 앱 버전, analytics version, 테스트 사용자 포함 여부다. 기본 사용자 유형은 `participant`이며 `team`, `synthetic`, `unclassified`, 전체를 명시적으로 선택할 수 있다. Journey에는 시작 이벤트·깊이·집계 단위·희귀 경로 최소 빈도가 추가된다.
 
 Sankey 선 두께는 선택한 집계 단위의 고유 수다. 반복 진입은 별도 depth 노드로 유지하고 후속 행동이 없으면 `후속 행동 없음` 노드를 만든다. 노드/선을 hover하면 전환 수·비율·평균/중앙 경과 시간을, 클릭하면 이전·다음 행동 분포, 시간대, 오류, allowlist property와 `user-xxxxxxxx` 형태의 안정적인 가명 타임라인을 표시한다. 원본 user_id는 브라우저에 보내지 않는다.
 
@@ -121,6 +121,20 @@ npm run dashboard:local
 
 ## Action-oriented Chatbot
 
-Overview의 챗봇 카드는 `chat_message_sent`에서 시작해 의도 분류, 응답 성공, Action 노출, 클릭, 화면 이동, 목표 행동 완료까지 실제 시간순 이벤트로 계산한다. 일반 정보 질문처럼 Action이 필요 없는 응답은 Action 제안 실패로 세지 않는다. `chat_action_metrics`는 Action 유형별 노출·클릭·화면 이동·완료 수와 클릭률·완료율을 제공하며, 관측 기간 종료나 이벤트 누락은 실제 이탈로 단정하지 않는다.
+챗봇 지표는 사용자 단위 시간순 추정이 아니라 v2의 `request_id`와 `action_id`로 연결한다. 전체 성공 응답 대비 Action 제공률의 분자는 CTA 수가 아니라 CTA가 하나 이상 있는 distinct 응답 수다. Action 필요 요청 제공률은 서버가 분류한 `action_required=true` 응답만 별도 분모로 쓴다. 일반 상담은 Action 미제공 실패가 아니다. `chat_send`·`chat_response_done`만 있는 legacy 행은 미연결 수치로 보존하되 v2 질문·응답에 중복 합산하지 않는다.
+
+Action별 노출·클릭·목적지 진입·완료는 같은 `action_id`에서만 연결한다. 여러 질문이나 복수 CTA가 서로의 성공으로 이어지지 않으며 모든 비율은 분자/분모를 함께 표시하고 0 분모는 N/A다.
 
 옷장 등록은 실제 등록 성공, 코디 비교는 결과 화면 표시, 오늘의 룩은 실제 코디 선택, 알림은 실제 예약 성공을 완료 조건으로 사용한다. `action_id`는 채팅 원문이나 사용자 식별 정보를 담지 않는 서버 발급 가명 연결 키다.
+
+## 추천 성과
+
+- 핵심 퍼널: 추천 화면 진입 → 실제 추천 노출 → 코디 확정. 다음 조합, 특정 옷, 날짜 변경은 선택 행동이다.
+- 결과 제공률: 추천이 노출된 `visit_id` / 결과가 노출·없음·실패 중 하나로 해소된 `visit_id`.
+- 수용률: 동일 `visit_id + recommendation_id`에서 노출 뒤 확정된 visit / 추천 노출 visit.
+- 첫 추천 확정률: `position=1` 노출 visit 중 같은 첫 추천을 확정한 visit.
+- 다른 조합 탐색률: 추천 노출 visit 중 `recommendation_next`가 있는 visit.
+- 후보 없음 비율: `recommendation_empty` visit / (노출 visit + 후보 없음 visit). `recommendation_failed`는 별도 오류 수다.
+- 저장 사진·옷장·특정 옷·피드 대체 유형별 노출/확정률과 노출→확정 평균·중앙 시간을 표시한다.
+
+자동 가입은 `login_success.account_created=true`, 기존 로그인은 false로 구분한다. 신규 자동 가입 온보딩 전환은 해당 사용자에게 `taste_done` 또는 `taste_later`가 관측된 경우다.

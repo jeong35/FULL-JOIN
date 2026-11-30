@@ -16,7 +16,7 @@ Hypothesis → 사진을 선택 컨텍스트로 바꾸고 실제 피드·옷장�
 
 Implementation → 결정적 Intent/Tool routing, 실제 데이터 기반 최대 3개 결과, 허용 Action enum, 서버 생성 `action_id`, CTA 노출→클릭→이동→완료 이벤트, 기존 매일 코디 알림 재사용을 구현했다.
 
-Measurement → 관리자 대시보드의 `챗봇 목표 행동` 시간순 퍼널과 User Actions 카드에서 응답 성공률, Action 제안률, 클릭률, 이동 성공률, 완료율을 본다. 분모가 없으면 N/A다.
+Measurement → 질문·응답은 `request_id`, CTA 노출·클릭·목적지 진입·완료는 `action_id`로 연결한다. 전체 성공 응답 대비 Action 제공률과 `action_required=true` 요청의 제공률을 분리하고, 복수 CTA도 제공 응답 한 건으로 계산한다. 일반 상담의 Action 미제공은 실패가 아니며 분모가 없으면 N/A다.
 
 Result → 사용자 실측 전이므로 미측정이다.
 
