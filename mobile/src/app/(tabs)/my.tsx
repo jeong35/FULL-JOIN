@@ -12,7 +12,7 @@ import { track } from '@/data/events';
 import { saveNotificationSettings, useNotificationSettings, type ReminderRegion } from '@/data/notificationSettings';
 import { useRecommendationChoices } from '@/data/recommendChoices';
 import { formatScheduledTime } from '@/data/notificationCore';
-import { clockLabel, firstReminderBase, NOTIFY_PLATFORM, scheduleFailText, SETTINGS_LOOK_ID, timeOf, trackScheduleResult } from '@/data/reminder';
+import { clockLabel, firstReminderBase, NOTIFY_PLATFORM, scheduleFailText, SETTINGS_LOOK_ID, timeOf, trackScheduleResult, type ScheduleReason } from '@/data/reminder';
 import { LOGIN_ENABLED, logout, useSession } from '@/data/session';
 import { resetUserData } from '@/data/store';
 import { currentPositionRegion, useRegion } from '@/data/weather';
@@ -119,11 +119,11 @@ function ReminderCard({ userId }: { userId: string }) {
   const [openedAt] = useState(() => Date.now());
   const firstAt = reserved !== null && reserved.getTime() > openedAt ? reserved : null;
 
-  async function schedule(time: string, region?: ReminderRegion) {
+  async function schedule(time: string, scheduleReason: ScheduleReason, region?: ReminderRegion) {
     setBusy(true);
     setMessage(null);
     const result = await scheduleRecommendationNotification(userId, latestLook, firstReminderBase(time), region);
-    trackScheduleResult(result);
+    trackScheduleResult(result, scheduleReason);
     setBusy(false);
     if (!result.ok) setMessage(scheduleFailText(result));
   }
@@ -143,7 +143,7 @@ function ReminderCard({ userId }: { userId: string }) {
 
   async function pickPlace(next: ReminderRegion) {
     setPlaceOpen(false);
-    await schedule(saved, next);
+    await schedule(saved, 'region_change', next);
   }
 
   async function locatePlace() {
@@ -155,7 +155,7 @@ function ReminderCard({ userId }: { userId: string }) {
       setMessage('현재 위치를 받지 못했어요. 목록에서 지역을 골라 주세요.');
       return;
     }
-    await schedule(saved, here);
+    await schedule(saved, 'region_change', here);
   }
 
   return (
@@ -169,7 +169,7 @@ function ReminderCard({ userId }: { userId: string }) {
         <Switch
           value={settings.enabled}
           disabled={busy}
-          onValueChange={(on) => void (on ? schedule(saved) : turnOff())}
+          onValueChange={(on) => void (on ? schedule(saved, settings.reservation === undefined ? 'initial' : 'replacement') : turnOff())}
           trackColor={{ false: colors.line, true: colors.purpleStrong }}
           thumbColor={colors.white}
           // 웹(react-native-web)은 켜졌을 때 동그라미 색을 따로 받는다.
@@ -179,7 +179,7 @@ function ReminderCard({ userId }: { userId: string }) {
       </View>
       {settings.enabled && (
         <>
-          <TimeEditor key={saved} saved={saved} busy={busy} onSave={(time) => void schedule(time)} />
+          <TimeEditor key={saved} saved={saved} busy={busy} onSave={(time) => void schedule(time, 'time_change')} />
           <Text style={styles.caption}>매일 {clockLabel(saved)}에 알려 드릴게요</Text>
           {/* 첫 알림이 언제인지(11/30): 오늘인지 내일인지 몰라 기다리지 않게. 첫 알림이 지나면 안 보인다. */}
           {firstAt !== null && <Text style={styles.caption}>첫 알림 {formatScheduledTime(firstAt)}</Text>}

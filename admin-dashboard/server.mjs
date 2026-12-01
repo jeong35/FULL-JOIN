@@ -153,7 +153,7 @@ async function dashboardPayload(range, options) {
   return {
     generated_at: new Date().toISOString(),
     data_source: environment.dataSource,
-    product: summarizeProductAnalytics(cohortEvents, cohortWardrobe, range),
+    product: summarizeProductAnalytics(cohortEvents, cohortWardrobe, range, options),
     journeys: analyzeJourneys(events, cohortWardrobe, range, options),
     historical_recovery: HISTORICAL_RECOVERY,
     llmops,

@@ -42,7 +42,7 @@ export function LookChosenSheet({ visible, date, lookId, onClose }: { visible: b
     track('notification_consent', { platform: NOTIFY_PLATFORM });
     setPhase({ kind: 'saving' });
     const result = await scheduleRecommendationNotification(userId, lookId, todayAt(time));
-    trackScheduleResult(result);
+    trackScheduleResult(result, 'initial');
     if (result.ok) {
       const choice = readRecommendationChoices(userId)[date];
       if (choice !== undefined) {

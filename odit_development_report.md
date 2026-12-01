@@ -943,6 +943,14 @@ P0 Hotfix → Production `user_events_event_name_check`가 서버의 113개 이�
 
 다음 단계는 제한적 베타의 실제 시작·종료 시각과 배포 경계를 `docs/BETA_TEST_PLAN.md`에 기록하고 participant 데이터로 추천·챗봇 전환을 측정하는 것이다. 복수 추천 후보 계정에서 `recommendation_next`를 실제 UI로 검증하고 Safari/Chrome 개발자 도구에서 Service Worker·Cache Storage preflight를 보완한다. CHAT-03 live eval은 `docs/EVAL_CHAT03_PROPOSAL.md`의 v2 계약 승인 뒤 갱신한다. 동의·보존·철회 정책 전에는 비교 피드백을 운영에 통합하지 않으며, B안·새 대체 관계·임계값 변경도 계속 보류한다.
 
+### 2026-12-01 PR #53 이후 운영 정합성 점검
+
+API version 40의 실제 배포 bundle 26개 파일을 최신 main `a1a211905a3c7fb99a7f189a2566e56bbe649dee`와 대조해 전부 일치함을 확인했다. `/health`의 이전 SHA는 코드 드리프트가 아니라 release metadata 미갱신이다. weather point migration은 Production의 컬럼, validated CHECK, RPC 본문·기본값·SECURITY DEFINER, 함수 권한까지 일치하고 history 레코드만 빠져 있다. Secret 변경과 migration repair는 별도 승인 전 수행하지 않았다.
+
+Analytics 집계는 Overview/Product에도 Journey와 같은 플랫폼·앱 버전·analytics version·신규/재방문·테스트 필터를 적용하도록 수정했다. 버전이 없는 현재 `wardrobe_items` snapshot은 선택 이벤트 사용자에게만 조인하고 버전별 상태처럼 표현하지 않는다. 알림 예약은 `initial/time_change/region_change/replacement` 사유를 기록하며, 예약 성공률을 성공 건수/전체 시도 건수로 계산하고 distinct 이용자와 분리했다. 교체·취소된 예약은 성숙 재방문 분모에서 제외하고 legacy 행은 `legacy_unknown`으로 유지한다. 실제 배포와 과거 이벤트 변경은 아직 하지 않았다.
+
+운영 `recommendation_next` 3건은 같은 team/web/v2 visit에서 실제 next 1→2→3 탐색으로 발생했고, 대시보드는 이벤트 수가 아니라 distinct visit 1건으로 집계한다. 과잠은 로컬 DB 트랜잭션 등록·조회·rollback을 통과했다. 플리스는 Production style image 후보가 없어 비교 검증을 보류하며 후보나 운영 데이터를 임의로 만들지 않았다.
+
 ### 2026-11-26 Action-oriented Chatbot
 
 - 사진 선택 없이 질문하고 실제 피드·저장 코디·옷장·추천·등록·비교 화면으로 이동하는 구조화 Action 응답과 모바일 UI를 main에 반영했다.

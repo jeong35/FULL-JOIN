@@ -77,6 +77,39 @@ test('알림 퍼널은 예정 시각이 지난 예약만 재방문 분모로 쓴
   assert.equal(result.notification_metrics.reselect_rate_pct, 100);
 });
 
+test('예약 성공률은 예약 시도 기준이며 재예약·취소·legacy 사유를 구분한다', () => {
+  const event = (name: string, user: string, at: string, props: Record<string, unknown> = {}) => ({
+    received_at: at, client_ts: at, device_id: `device-${user}`, session_id: `session-${user}`,
+    platform: 'web', user_id: user, name, props,
+  });
+  const events = [
+    event('notification_consent', 'u-a', '2026-11-24T00:00:00.000Z'),
+    event('notification_schedule_done', 'u-a', '2026-11-24T00:00:01.000Z', { schedule_reason: 'initial', scheduled_for: '2026-11-25T00:00:00.000Z' }),
+    event('notification_schedule_failed', 'u-a', '2026-11-24T00:00:02.000Z', { schedule_reason: 'time_change', reason: 'request_failed' }),
+    event('notification_schedule_done', 'u-a', '2026-11-24T00:00:03.000Z', { schedule_reason: 'region_change', scheduled_for: '2026-11-25T00:00:00.000Z' }),
+    event('notification_cancel', 'u-a', '2026-11-24T00:00:04.000Z'),
+    event('notification_schedule_done', 'u-b', '2026-11-24T00:00:05.000Z', { schedule_reason: 'replacement', scheduled_for: '2026-11-25T00:00:00.000Z' }),
+    event('notification_consent', 'u-c', '2026-11-24T00:00:06.000Z'),
+    event('notification_schedule_failed', 'u-c', '2026-11-24T00:00:07.000Z', { schedule_reason: 'initial', reason: 'request_failed' }),
+    event('notification_schedule_done', 'u-d', '2026-11-24T00:00:08.000Z', { scheduled_for: '2099-11-25T00:00:00.000Z' }),
+  ];
+  const result = analyzeJourneys(events as never, [], { from: '2026-11-23T15:00:00.000Z', to: '2026-11-26T15:00:00.000Z' }, {
+    unit: 'user', startKey: null, depth: 5, minimumCount: 1, includeTests: true,
+    platform: null, appVersion: null, analyticsVersion: null, cohort: 'all',
+  }).notification_metrics;
+
+  assert.equal(result.schedule_attempt_count, 6);
+  assert.equal(result.schedule_success_count, 4);
+  assert.equal(result.schedule_success_rate_pct, 66.7);
+  assert.equal(result.initial_schedule_attempt_users, 2);
+  assert.equal(result.initial_schedule_success_users, 1);
+  assert.equal(result.initial_schedule_success_rate_pct, 50);
+  assert.equal(result.matured_schedule_users, 1);
+  assert.deepEqual(result.schedule_reason_breakdown.map((row) => [row.reason, row.attempts]), [
+    ['initial', 2], ['time_change', 1], ['region_change', 1], ['replacement', 1], ['legacy_unknown', 1],
+  ]);
+});
+
 test('클라이언트와 서버 이벤트 계약에 추천·알림 이벤트가 포함된다', () => {
   for (const name of ['recommendation_choice', 'notification_schedule_done', 'notification_open', 'notification_recommendation_reselect']) {
     assert.ok((EVENT_NAMES as readonly string[]).includes(name));
