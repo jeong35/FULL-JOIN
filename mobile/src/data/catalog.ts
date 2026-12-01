@@ -22,13 +22,15 @@ export const KINDS_BY_SLOT = {
 export type Kind = (typeof KINDS_BY_SLOT)[Slot][number];
 
 // 화면에 보이는 종류 이름(11/16 옷 추가 시안, 지그재그 기준). DB·태깅 값(kind)은 그대로 두고 보이는 이름만 바꾼다.
+// 11/30 은재 님: 야상은 다시 '야상'으로(그림이 네 주머니 야전 상의라 '사파리재킷'보다 맞고, 서버 값도 야상).
 const KIND_LABELS: Partial<Record<Kind, string>> = {
   반소매티셔츠: '반소매티',
   긴소매티셔츠: '긴소매티',
   민소매: '슬리브리스',
-  야상: '사파리재킷',
   트레이닝상의: '트레이닝 상의',
   조거팬츠: '트레이닝 하의',
+  // 12/01 은재 님 "퍼 후리스 입력하고 싶은데 안 보이길래": 서버 종류는 '플리스', 화면에서는 많이 부르는 이름으로.
+  플리스: '후리스',
 };
 
 export function kindLabel(kind: Kind): string {
@@ -54,7 +56,7 @@ export const KIND_GROUPS: Record<Slot, readonly KindGroup[]> = {
   원피스: [{ title: '원피스', kinds: KINDS_BY_SLOT.원피스 }],
   아우터: [
     { title: '재킷', kinds: ['재킷', '트위드자켓', '레더재킷', '데님재킷'] },
-    { title: '점퍼', kinds: ['점퍼', '야상', '퍼자켓', '퍼코트', '무스탕'] },
+    { title: '점퍼', kinds: ['점퍼', '플리스', '야상', '퍼자켓', '퍼코트', '무스탕'] },
     { title: '코트', kinds: ['숏코트', '하프코트', '롱코트', '트렌치코트'] },
     { title: '패딩', kinds: ['숏패딩', '롱패딩', '경량패딩'] },
     { title: '걸치는 옷', kinds: ['카디건', '후드집업', '베스트'] },
@@ -64,9 +66,9 @@ export const KIND_GROUPS: Record<Slot, readonly KindGroup[]> = {
   잡화: [{ title: '잡화', kinds: ['스타킹', '양말', '모자', '벨트'] }],
 };
 
-// 서버 목록에는 있지만 옷 추가에서 고르게 하지 않는 종류. 예전에 넣은 옷(플리스·코트)은 옷장에 그대로 보인다.
-// 플리스는 소재 '플리스'로, 코트는 숏·하프·롱코트로 나눠 고른다.
-export const HIDDEN_KINDS: ReadonlySet<Kind> = new Set<Kind>(['플리스', '코트']);
+// 서버 목록에는 있지만 옷 추가에서 고르게 하지 않는 종류. 예전에 넣은 옷(코트)은 옷장에 그대로 보인다.
+// 코트는 숏·하프·롱코트로 나눠 고른다. 플리스는 12/01부터 다시 '후리스'로 고른다(털 기본 · 뽀글 · 양털).
+export const HIDDEN_KINDS: ReadonlySet<Kind> = new Set<Kind>(['코트']);
 
 export function isSlot(value: unknown): value is Slot {
   return typeof value === 'string' && (SLOTS as readonly string[]).includes(value);
@@ -198,6 +200,8 @@ export type WardrobeDetails = Partial<{
   '프린팅 색': Color;
   /** 노르딕 짜임 무늬 색(11/23) */
   '노르딕 색': Color;
+  /** 과잠 소매 · 시보리 줄 · 단추 색(12/01, 점퍼 › 모양 '과잠'일 때만) */
+  '팔 색': Color;
 }>;
 
 // 피드 사진 스타일 11개(스키마 style 값).

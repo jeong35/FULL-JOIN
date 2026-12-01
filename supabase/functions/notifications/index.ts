@@ -1,6 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
 import webpush from "web-push";
 
+import { GENERIC_REMINDER, isEvening, type ReminderText, reminderText, roundedKoreaPoint } from "../../../src/fulljoin/reminder_message.ts";
+import {
+  addDaysCompact, earlyShortBase, kmaItemsFrom, kstDateCompact, latestShortBase, type ShortBase, shortDay, shortGrid, toGrid,
+} from "../../../src/fulljoin/weather.ts";
+
 const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, content-type",
@@ -115,9 +120,12 @@ async function handleSchedule(request: Request): Promise<Response> {
   if (subscriptionError !== null) throw subscriptionError;
   if (subscription === null) return error(404, "subscription_not_found", "알림 구독을 다시 설정해 주세요");
 
+  // 알림 날씨 지역(11/30): 앱이 보낸 위도 · 경도를 약 1km로 줄여 저장한다. 없거나 한국 밖이면 예전 문구로 보낸다.
+  const point = roundedKoreaPoint(body.lat, body.lon);
   const { data, error: insertError } = await supabase.rpc('replace_notification_schedule', {
     p_user: id, p_subscription: subscription.id, p_token: token, p_look: body.look_id,
     p_time: new Date(scheduledFor).toISOString(), p_timezone: timezone,
+    p_lat: point?.lat ?? null, p_lon: point?.lon ?? null,
   }).select('id,scheduled_for,status').single();
   if (insertError !== null) throw insertError;
   return json({ schedule: data }, 201);
@@ -174,7 +182,7 @@ async function handleDispatch(request: Request): Promise<Response> {
     requiredEnvironment("VAPID_PRIVATE_KEY"),
   );
   const { data, error: databaseError } = await supabase.from("notification_schedules")
-    .select("id,user_id,look_id,subscription_id,scheduled_for,timezone,notification_subscriptions!inner(user_id,endpoint,p256dh,auth)")
+    .select("id,user_id,look_id,subscription_id,scheduled_for,timezone,lat,lon,notification_subscriptions!inner(user_id,endpoint,p256dh,auth)")
     .eq("status", "pending").lte("scheduled_for", new Date().toISOString())
     .order("scheduled_for", { ascending: true }).limit(100);
   if (databaseError !== null) throw databaseError;
@@ -197,8 +205,7 @@ async function handleDispatch(request: Request): Promise<Response> {
         endpoint: joined.endpoint,
         keys: { p256dh: joined.p256dh, auth: joined.auth },
       }, JSON.stringify({
-        title: "오늘은 어떤 코디로 입을까요?",
-        body: "오딧에서 오늘의 날씨와 내 옷장에 맞는 코디를 골라보세요.",
+        ...await reminderFor(schedule.lat, schedule.lon, schedule.timezone),
         url: `/recommend?notification=1&schedule_id=${encodeURIComponent(schedule.id)}${schedule.look_id === "chat-daily-outfit" ? "&source=chat" : ""}`,
       }), { TTL: 60 * 60 * 6, urgency: "normal" });
       await supabase.from("notification_schedules").update({
@@ -217,6 +224,50 @@ async function handleDispatch(request: Request): Promise<Response> {
     }
   }
   return json({ processed: accepted + failed, provider_accepted: accepted, failed });
+}
+
+// ── 알림 문구의 날씨(11/30 시안 A) ──
+// 기상청 단기예보(오늘~3일 뒤)만 받는다. api 함수의 /weather는 로그인이 필요해서 같은 계산(src/fulljoin/weather.ts)을 여기서 부른다.
+// 같은 격자 · 발표 시각은 30분 동안 함수 메모리에 둔다(매분 도는 발송이 같은 지역을 다시 받지 않게). 실패하면 예전 문구.
+const KMA_SHORT_URL = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst";
+const WEATHER_CACHE_MS = 30 * 60 * 1000;
+const shortCache = new Map<string, { at: number; items: unknown[] }>();
+
+async function shortItems(base: ShortBase, grid: { nx: number; ny: number }, key: string): Promise<unknown[]> {
+  const cacheKey = `${grid.nx},${grid.ny},${base.date}${base.time}`;
+  const cached = shortCache.get(cacheKey);
+  if (cached !== undefined && Date.now() - cached.at < WEATHER_CACHE_MS) return cached.items;
+  const url = new URL(KMA_SHORT_URL);
+  url.searchParams.set("serviceKey", key.includes("%") ? decodeURIComponent(key) : key);
+  for (const [name, value] of Object.entries({ pageNo: "1", dataType: "JSON", numOfRows: "2000", base_date: base.date, base_time: base.time, nx: String(grid.nx), ny: String(grid.ny) })) {
+    url.searchParams.set(name, value);
+  }
+  const result = kmaItemsFrom(await (await fetch(url, { signal: AbortSignal.timeout(6000) })).text());
+  if (!result.ok) throw new Error(`kma_${result.code}`);
+  if (shortCache.size >= 200) shortCache.clear();
+  shortCache.set(cacheKey, { at: Date.now(), items: result.items });
+  return result.items;
+}
+
+async function reminderFor(lat: unknown, lon: unknown, timezone: unknown): Promise<ReminderText> {
+  const point = roundedKoreaPoint(lat, lon);
+  const key = Deno.env.get("KMA_SERVICE_KEY")?.trim();
+  if (point === null || !key) return GENERIC_REMINDER;
+  try {
+    const now = new Date();
+    const tomorrow = isEvening(now, typeof timezone === "string" ? timezone : "Asia/Seoul");
+    const grid = toGrid(point.lat, point.lon);
+    const early = earlyShortBase(now);
+    const [earlyItems, latestItems] = await Promise.all([
+      early === null ? Promise.resolve([]) : shortItems(early, grid, key).catch(() => []),
+      shortItems(latestShortBase(now), grid, key),
+    ]);
+    const day = shortDay(shortGrid(earlyItems, latestItems), addDaysCompact(kstDateCompact(now), tomorrow ? 1 : 0));
+    return day === null ? GENERIC_REMINDER : reminderText(day, tomorrow);
+  } catch (weatherError) {
+    console.error("notification_weather_error", weatherError instanceof Error ? weatherError.message : "unknown");
+    return GENERIC_REMINDER;
+  }
 }
 
 // Preserve the selected wall-clock time across daylight-saving transitions.

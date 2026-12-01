@@ -164,24 +164,37 @@ export function canLocate(): boolean {
   return geolocation() !== null;
 }
 
-// 현재 위치를 받아 날씨 지역으로 정한다. 좌표는 소수 둘째 자리(약 1km)까지만 쓴다. 받으면 true.
-export function locateCurrentRegion(): Promise<boolean> {
-  askedThisVisit = true;
+// 현재 위치를 지역으로 받는다(날씨 지역은 그대로). 좌표는 소수 둘째 자리(약 1km)까지만 쓴다. 못 받으면 null.
+// 코디 알림의 '알림 받을 지역'(11/30)도 이걸로 현재 위치를 고른다.
+export function currentPositionRegion(): Promise<Region | null> {
   const geo = geolocation();
-  if (geo === null) return Promise.resolve(false);
+  if (geo === null) return Promise.resolve(null);
   return new Promise((resolve) => {
     geo.getCurrentPosition(
       (position) => {
         const round = (value: number) => Math.round(value * 100) / 100;
         const lat = round(position.coords.latitude);
         const lon = round(position.coords.longitude);
-        setRegion({ name: currentRegionName(lat, lon), lat, lon, current: true });
-        resolve(true);
+        resolve({ name: currentRegionName(lat, lon), lat, lon, current: true });
       },
-      () => resolve(false),
+      () => resolve(null),
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 30 * 60 * 1000 },
     );
   });
+}
+
+// 현재 위치를 받아 날씨 지역으로 정한다. 받으면 true.
+export async function locateCurrentRegion(): Promise<boolean> {
+  askedThisVisit = true;
+  const next = await currentPositionRegion();
+  if (next === null) return false;
+  setRegion(next);
+  return true;
+}
+
+// 지금 고른 날씨 지역(화면 밖에서 읽을 때). 코디 알림은 알림 받을 지역을 따로 정하기 전까지 이 지역을 쓴다(11/30).
+export function getRegion(): Region {
+  return region;
 }
 
 export function useRegion(): Region {
@@ -487,16 +500,29 @@ export function tempRangeLabel(day: Pick<DayWeather, 'min' | 'max'>): string {
 
 export type WeatherTip = { title: string; body: string };
 
+// 날씨에 맞는 겉옷 한 줄(11/30 은재 님 "아침에는 쌀쌀하고 낮에는 따뜻하다고 하고, 보통 입기 좋은 건 코트 이런 식으로 날씨에 맞는
+// 아우터를 알려 줘. 여름에는 에어컨 생각해서 얇은 겉옷, 오늘은 더워요 · 더울 때 입는 옷. 오늘의 룩은 어차피 밑에 나오니까").
+// 겉옷은 아침 최저 기준(needsOuter와 같은 14° 이하) — 코디 알림 문구(src/fulljoin/reminder_message.ts)와 같은 단계.
+export const HOT_MAX = 28;
+export function outerLine(day: Pick<DayWeather, 'min' | 'max'>): string {
+  if (day.min <= 4) return '패딩이나 두꺼운 코트가 좋아요.';
+  if (day.min <= 8) return '코트나 경량패딩이 좋아요.';
+  if (day.min <= 11) return '트렌치코트나 야상이 좋아요.';
+  if (day.min <= 14) return '가벼운 재킷이나 카디건이 좋아요.';
+  if (day.max >= HOT_MAX) return '반팔이나 린넨처럼 얇고 시원한 옷이 좋아요. 에어컨이 센 곳에 간다면 얇은 셔츠 하나 챙기세요.';
+  if (day.min >= 20) return '얇은 옷이 좋아요. 실내 에어컨에 대비해 얇은 겉옷 하나 챙기세요.';
+  return '겉옷 없이도 괜찮아요.';
+}
+
 export function weatherTip(day: DayWeather): WeatherTip {
   const gap = day.max - day.min;
+  const outer = outerLine(day);
+  if (day.sky === '눈') return { title: '눈 소식', body: `눈이 와요. ${outer} 미끄럽지 않은 신발도 챙기세요.` };
   if (day.sky === '비' || day.sky === '소나기' || day.sky === '비/눈' || day.pop >= 60) {
-    return { title: `비 소식 · ${day.pop}%`, body: '우산을 챙기고, 젖어도 괜찮은 신발로 골랐어요.' };
+    return { title: `비 소식 · ${day.pop}%`, body: `비가 올 수 있어요. ${outer} 우산도 챙기세요.` };
   }
-  if (day.sky === '눈') return { title: '눈 소식', body: '미끄럽지 않은 신발과 따뜻한 겉옷으로 골랐어요.' };
-  if (gap >= 10) {
-    return { title: `일교차 ${gap}°`, body: '아침엔 쌀쌀하고 낮엔 따뜻해요. 벗기 쉬운 겉옷으로 골랐어요.' };
-  }
-  if (day.max <= 4) return { title: '많이 추워요', body: '두꺼운 겉옷과 따뜻한 옷으로 골랐어요.' };
-  if (day.min >= 25) return { title: '더워요', body: '얇고 시원한 옷으로 골랐어요.' };
-  return { title: `${day.sky} · 입기 좋은 날`, body: '오늘 기온에 맞는 옷으로 골랐어요.' };
+  if (gap >= 10) return { title: `일교차 ${gap}°`, body: `아침엔 쌀쌀하고 낮엔 따뜻해요. ${outer}` };
+  if (day.max <= 4) return { title: '많이 추워요', body: `하루 종일 추워요. ${outer}` };
+  if (day.max >= HOT_MAX) return { title: '더워요', body: `오늘은 더워요. ${outer}` };
+  return { title: day.sky, body: `아침 ${day.min}° · 낮 ${day.max}°예요. ${outer}` };
 }

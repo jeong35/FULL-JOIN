@@ -10,6 +10,7 @@ import { BottomSheet } from '@/components/PhotoAddParts';
 import { ItemIcon } from '@/components/WardrobeIcon';
 import { CHAT_BUTTON_SIZE, TAB_BAR_GAP, TAB_BAR_HEIGHT, useTabBarBottom, useTabScrollBottom } from '@/components/tabBarSpace';
 import { TabScreen } from '@/components/TabScreen';
+import { ClosetTilesSkeleton } from '@/components/Skeleton';
 import { SmallWhiteButton, TextTabs } from '@/components/ui';
 import { kindLabel, SLOTS, type Slot } from '@/data/catalog';
 import { track } from '@/data/events';
@@ -18,7 +19,7 @@ import { pickPhotos, startPhotoBatch } from '@/data/photoAdd';
 import { loadArchive, loadWardrobe, removeWardrobeItems, useArchiveState, useWardrobeState } from '@/data/store';
 import type { Season, WardrobeItem } from '@/data/types';
 import { removeWardrobePhotos, setClosetView, useClosetView, useWardrobePhotos, type ClosetView, type WardrobePhoto } from '@/data/wardrobePhotos';
-import { colors, fonts, layout } from '@/theme';
+import { colors, fonts, layout, radii } from '@/theme';
 
 // 옷장 탭. 모양은 design/screens/22-tab-closet.html을 따른다. 옷은 서버(GET /wardrobe)에서 받고, 새로 넣은 옷이 맨 앞에 보인다.
 // 지우기: '편집'을 누르면 옷마다 동그라미가 생기고, 여러 벌을 골라 아래 '고른 N벌 삭제'로 한 번에 지운다
@@ -30,8 +31,9 @@ const FILTERS = ['전체', ...SLOTS] as const;
 type Filter = '전체' | Slot;
 
 const GRID_COLUMNS = 3;
-const GRID_COLUMN_GAP = 2;
-const TILE_COLORS = [colors.line, '#E4E1EC'] as const;
+// 11/30 '동글동글 · 깔끔'(은재 님 "옷장은 바꾼 안"): 칸마다 흰 둥근 카드, 사이를 띄워 하나씩 또렷하게.
+const GRID_COLUMN_GAP = 10;
+const TILE_COLORS = [colors.white, colors.white] as const;
 
 export default function ClosetScreen() {
   const wardrobeState = useWardrobeState();
@@ -211,7 +213,7 @@ export default function ClosetScreen() {
           style={styles.hintTop}
         />
       )}
-      <TextTabs options={FILTERS} value={filter} onChange={setFilter} />
+      <TextTabs options={FILTERS} value={filter} onChange={setFilter} pill />
       {photoCount > 0 && (
         <View style={styles.filterRow}>
           <View style={styles.seasonScroll} />
@@ -231,9 +233,8 @@ export default function ClosetScreen() {
       {/* 아래 말풍선이 떠 있으면 마지막 줄 옷이 가려지지 않게 그만큼 더 내려 볼 수 있게 한다. */}
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.grid, { paddingBottom: scrollBottom + (showAfterClosetHint ? 100 : 0) + (editing ? 120 : 0) }]}>
         {wardrobe.length === 0 && loading ? (
-          <View style={styles.emptyBox}>
-            <ActivityIndicator color={colors.textPurple} />
-          </View>
+          // 11/30 불러오는 중에는 옷 칸 자리를 회색으로(돌아가는 동그라미 대신).
+          <ClosetTilesSkeleton tileWidth={tileWidth} gap={GRID_COLUMN_GAP} />
         ) : wardrobe.length === 0 && wardrobeState.status === 'error' ? (
           <View style={styles.emptyBox}>
             <Text style={styles.emptyText}>{wardrobeState.error}</Text>
@@ -473,7 +474,7 @@ const styles = StyleSheet.create({
   editButton: {
     height: 40,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: radii.button,
     borderWidth: 1,
     borderColor: colors.line,
     backgroundColor: colors.white,
@@ -488,7 +489,7 @@ const styles = StyleSheet.create({
   doneButton: {
     height: 40,
     paddingHorizontal: 16,
-    borderRadius: 12,
+    borderRadius: radii.button,
     borderWidth: 1,
     borderColor: colors.line,
     backgroundColor: colors.white,
@@ -503,7 +504,7 @@ const styles = StyleSheet.create({
   addButton: {
     height: 40,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: radii.button,
     backgroundColor: colors.purpleFill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -568,11 +569,19 @@ const styles = StyleSheet.create({
     height: 112,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 20,
+    overflow: 'hidden',
+    boxShadow: '0 1px 2px rgba(31,28,38,0.03), 0 4px 14px rgba(31,28,38,0.04)',
   },
+  // 색 표시는 동그란 점(11/30).
   tileSwatch: {
     position: 'absolute',
-    left: 8,
-    bottom: 8,
+    left: 10,
+    bottom: 10,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    overflow: 'hidden',
   },
   // 고른 옷은 보라 테두리.
   tileRing: {
@@ -581,6 +590,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
+    borderRadius: 20,
     borderWidth: 2,
     borderColor: colors.textPurple,
   },
@@ -601,8 +611,10 @@ const styles = StyleSheet.create({
     borderColor: colors.textPurple,
     backgroundColor: colors.textPurple,
   },
+  // 옷 이름 · 색 줄은 가운데(11/30 은재 님 '바꾼 안 + 글자 가운데').
   tileName: {
-    marginTop: 6,
+    marginTop: 8,
+    textAlign: 'center',
     fontFamily: fonts.bold,
     fontSize: 13,
     color: colors.text,
@@ -726,6 +738,7 @@ const styles = StyleSheet.create({
     opacity: 0.8,
   },
   tileMeta: {
+    textAlign: 'center',
     fontFamily: fonts.regular,
     fontSize: 11,
     color: colors.textSecondary,
@@ -744,7 +757,7 @@ const styles = StyleSheet.create({
   },
   deleteButton: {
     height: 48,
-    borderRadius: 12,
+    borderRadius: radii.button,
     backgroundColor: colors.danger,
     alignItems: 'center',
     justifyContent: 'center',

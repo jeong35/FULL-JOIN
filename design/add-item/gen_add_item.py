@@ -6,6 +6,7 @@
   icons.json   시안 그림 399개(11/19 후드 코트 24개 고침: 후드가 목 바로 아래에서 만나고 단추가 위부터 내려옴)
   weaves.json  짜임·털 결 19개(니트·카디건 골지·꽈배기·아가일, 퍼 결) — 짜임 아가일은 11/27부터 안 씀(무늬 아가일로)
   argyle_b.json  무늬 아가일(니트·카디건·베스트, 핏별, sleeves/argyle_build.py가 만듦) → argyles
+  varsity_b.json  점퍼 › 모양 '과잠' 그림 i186v · 팔 색 면 · 똑딱단추(핏별, sleeves/varsity_build.py가 만듦) → icons · argyles
   halfknit_b.json  반팔 니트 그림(니트 그림 id + 'h', 핏별) · 반팔 짜임 결(sleeves/halfknit_build.py가 만듦)
   crop_b.json  크롭 그림(셔츠·블라우스·후드·트레이닝 상의·카디건·후드집업·베스트·민소매, 핏별, sleeves/crop_build.py가 만듦)
   specs.json   종류 61개의 고르는 칸(색·핏·목 모양·기장·소재·무늬·계절 …)과 조합 그림
@@ -165,6 +166,30 @@ for _s in SPECS:
     print(f"아가일: {_s['name']}({_s['slot']}) 모양 {len(_shapes)} · 팔 {'있음' if _arm else '없음'}")
 # 아가일을 무늬로 옮긴 종류(니트 kn · 카디건 cd)의 짜임 아가일 결과 '몸통만'(…|무지) 결은 이제 안 쓴다.
 WEAVES = {k: v for k, v in WEAVES.items() if not re.match(r'(kn|cd)\|(아가일\||[^|]+\|무지)', k)}
+# 과잠(11/30 은재 님 "학교 잠바는 기본 색을 정할 수 있어야 하고 팔 색도 정할 수 있어야 해요", 12/01 "일단 단추만 하구"):
+# 점퍼 › 모양에 '과잠'(새 종류 대신 모양 하나 더 — 시안 과잠_새그림_넣는곳.png ①), 과잠을 고르면 바로 아래 '팔 색'이 나온다.
+# 여밈은 똑딱단추만(지퍼 과잠은 '단추' 그림으로). 그림은 sleeves/varsity_build.py가 핏별로 그린 source/varsity_b.json:
+# 'i186v[@핏]' 그림(블루종에서 지퍼 손잡이 뺌) + 'vs|점퍼|과잠[@핏]' 팔 색 면(소매 · 시보리 줄 · 주머니 테두리)과 단추 — 아가일처럼 argyles로 넘긴다.
+# 서버 details: 모양 '과잠' · '팔 색'(색 이름) — src/fulljoin/catalog.ts의 detailsSchema에도 같이 넣었다.
+_VS = J('varsity_b.json') if os.path.exists(os.path.join(SRC, 'varsity_b.json')) else {'icons': {}, 'fills': {}}
+VARSITY_COLORS = ('아이보리', '화이트', '블랙', '그레이', '차콜', '네이비', '베이지', '브라운', '레드', '와인', '그린', '카키', '스카이블루', '핑크', '옐로우')
+if _VS['icons']:
+    ICONS.update(_VS['icons'])
+    B_IDS |= set(_VS['icons'])
+    ARGYLE.update(_VS['fills'])
+    for _s in SPECS:
+        if _s['name'] != '점퍼':
+            continue
+        _mg = next(g for g in _s['groups'] if g['title'] == '모양')
+        if any(o['v'] == '과잠' for o in _mg['options']):
+            continue
+        _mg['options'].append(_O('과잠', 'i186v'))
+        _mg['note'] = '후드 · 밑단 끈 조임이면 바람막이 · 팔 색이 다른 학교 잠바는 과잠'
+        _base = dict(_mg, options=[], cond=None, note='', multi=False, role='', weave='', nooverlay=False, noswap=True)
+        _s['groups'].insert(_s['groups'].index(_mg) + 1,
+                            dict(_base, title='팔 색', ui='swg', note='· 소매 · 시보리 줄 · 단추 색 · 안 고르면 옷 색에 맞춰요', cond={'t': '모양', 'in': ['과잠']},
+                                 options=[_O(c) for c in VARSITY_COLORS]))
+        print(f"과잠: {_s['name']}({_s['slot']}) 모양 + 팔 색 {len(VARSITY_COLORS)}")
 # 하프넥 고치기 · 하프집업 목(11/27 은재 님 "하이넥인데 지퍼 가슴까지만 내려오는 디자인", "목 모양 고르는 데에는 다 넣어 주세요",
 # "핵심은 카라와는 다르게 지퍼가 열려서 자연스럽게 퍼진 거", "하프넥 넥이 밑으로 꺼져 있음").
 # 그림은 sleeves/halfzip_build.py: 하프넥은 같은 id를 고친 그림으로 덮고, 하프집업은 하프넥 그림 id + 'z'.
@@ -306,6 +331,34 @@ for name in ('모자', '벨트'):
     groups = [_borrow('색')] + ([_hat_shape_group()] if name == '모자' else []) + [
         _borrow('소재', '여러 개 골라도 돼요'), _borrow('무늬'), _borrow('계절')]
     SPECS.append({'name': name, 'slot': '잡화', 'baseIcon': 'x_' + name, 'combos': [], 'groups': groups})
+
+# 후리스(12/01 은재 님 "퍼 후리스 입력하고 싶은데 안 보이길래", "2를 새로 추가 해주는데 털 모양도 넣어주세요"):
+# 서버 종류 '플리스'(소재로만 고르게 숨겨 뒀던 것)를 옷 추가 › 아우터 › 점퍼 줄에 다시 꺼낸다. 화면 이름 '후리스'는 앱 catalog.ts KIND_LABELS.
+# 고르는 칸: 색 · 핏(점퍼와 같음) · 털(기본 · 뽀글 · 양털) · 소재(플리스 고정) · 무늬 · 계절.
+# 그림: 점퍼 › 소재 플리스 그림(i188, 지퍼 스탠드 칼라)에 퍼자켓과 같은 털 결을 넣은 것(sleeves/fleece_build.py → source/fleece_b.json,
+# 뽀글 i188p · 양털 i188l, 핏별). 털 저장 값은 퍼자켓과 같은 '짧은 털 · 뽀글 · 긴 털'(서버 그대로) — 화면 이름은 기본 · 뽀글 · 양털.
+_FL = J('fleece_b.json') if os.path.exists(os.path.join(SRC, 'fleece_b.json')) else {}
+if _FL and not any(x['name'] == '플리스' for x in SPECS):
+    ICONS.update(_FL)
+    B_IDS |= set(_FL)
+    _jumper = next(x for x in SPECS if x['name'] == '점퍼')
+    _furj = next(x for x in SPECS if x['name'] == '퍼자켓')
+
+    def _jg(title):
+        return json.loads(json.dumps(next(g for g in _jumper['groups'] if g['title'] == title)))
+
+    def _fo(v, label, icon, d=False):
+        return {'v': v, 'label': label, 'icon': icon, 'def': d, 'on': d, 'new': False, 'iconColor': '', 'iconPat': '', 'iconOv': ''}
+
+    # 12/01 "매끈 말고 다른 단어 없을까" → "기본 · 뽀글 · 양털 이걸로 할게요": 화면 이름만(저장 값은 퍼자켓과 같은 짧은 털 · 뽀글 · 긴 털).
+    _hair = dict(_jg('핏'), title='털', ui='grid', role='', multi=False, fixed=False, noswap=False, nooverlay=False, weave='', inDetails=False,
+                 cond=None, note='',   # 12/01 "털 설명 빼고"
+                 options=[_fo('짧은 털', '기본', 'i188', True), _fo('뽀글', '뽀글', 'i188p'), _fo('긴 털', '양털', 'i188l')])
+    _mat = json.loads(json.dumps(next(g for g in _furj['groups'] if g['title'] == '소재')))
+    _mat['options'] = [dict(_mat['options'][0], v='플리스', label='플리스')]
+    SPECS.append({'name': '플리스', 'slot': '아우터', 'baseIcon': 'i188', 'combos': [],
+                  'groups': [_jg('색'), _jg('핏'), _hair, _mat, _jg('무늬'), _jg('계절')]})
+    print('후리스: 플리스(아우터) 털 3 · 그림', len(_FL))
 
 # 11/27 은재 님: 신발·가방 소재는 옷 기준 문구가 안 맞는다.
 # - '면'은 신발·가방에서 '천'으로 보이게(저장 값은 '면' 그대로 — 서버·판정 값은 안 바뀜).
@@ -463,6 +516,19 @@ fit_ids = [f'{i}@{f}' for i in sorted(used) for f in FIT_NAMES if f'{i}@{f}' in 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sleeves'))
 from tidy import tidy  # noqa: E402
 import angora as _angora  # noqa: E402
+import fur_seams as _fur  # noqa: E402
+# 퍼자켓 소매 구분선(11/30 은재 님 "퍼자켓.. 팔이 없어서 디자인 변경하고 싶어요"): 칼라 × 털 그림 전부(핏별 포함)에
+# 어깨 → 겨드랑이 재봉선을 넣는다(sleeves/fur_seams.py). 옷 종류 그림(v13 퍼자켓)도 이 그림에서 만들어져 같이 바뀐다.
+for _s in SPECS:
+    if _s['name'] != '퍼자켓':
+        continue
+    _ids = {_s['baseIcon']} | {o['icon'] for g in _s['groups'] for o in g['options'] if isinstance(o, dict) and o.get('icon')}
+    for _c in _s.get('combos', []):
+        _ids |= set(_c['map'].values())
+    for _id in sorted(_ids):
+        for _fit in ('', '@슬림', '@오버사이즈'):
+            if _id + _fit in ICONS:
+                ICONS[_id + _fit] = _fur.add_seams(ICONS[_id + _fit])
 # 앙고라 털 결(핏별)과 가장자리 털을 넣을 그림(짜임 칸이 있는 니트 · 카디건 화면에서 고를 수 있는 그림 전부)
 for _pre, _base in (('kn', 'i67'), ('cd', 'i99')):
     for _fit in ('', '@슬림', '@오버사이즈'):
@@ -496,7 +562,9 @@ for iid in sorted(used, key=lambda x: (x.startswith('x_'), int(x[1:]) if x[1:].i
     icons_out[iid] = o
 weaves_out = {k: ([P(d) for d in v] if isinstance(v, list) else dict({'t': [P(d) for d in v['t']]}, **({'z': 1} if v.get('z') else {})))
               for k, v in WEAVES.items()}
-argyles_out = {k: dict({'f': [P(d) for d in v['f']], 'l': [P(d) for d in v['l']]}, **({'s': 1} if v.get('s') else {}))
+# c: 과잠 똑딱단추 [x, y, r](varsity_b.json) — 앱이 팔 색 + 윤곽선으로 맨 위에 찍는다.
+argyles_out = {k: dict({'f': [P(d) for d in v['f']], 'l': [P(d) for d in v['l']]}, **({'s': 1} if v.get('s') else {}),
+                       **({'c': [[r(x) for x in c] for c in v['c']]} if v.get('c') else {}))
                for k, v in ARGYLE.items()}
 
 
@@ -540,6 +608,14 @@ for _s in SPECS:
         if _s['name'] in KNIT_KINDS:
             _g['note'] = '· 실 종류를 골라요 · 안 고르면 그냥 니트'
 MDESC = dict(MDESC, 니트='실을 떠서 만든 잘 늘어나는 천(짜는 방식) — 스웨터 · 카디건 · 니트 원피스. 실 종류(울 · 캐시미어 · 면)랑 같이 골라도 돼요')
+# 소재 '플리스(뽀글이)' → '플리스(후리스)'(12/01): 점퍼에서 고르면 매끈한 후리스 그림이라 이름이 안 맞았다. 뽀글이는 종류 '후리스' › 털 '뽀글'.
+for _s in SPECS:
+    for _g in _s['groups']:
+        if _g['title'] == '소재':
+            for _o in _g['options']:
+                if _o['v'] == '플리스' and '뽀글이' in _o['label']:
+                    _o['label'] = '플리스(후리스)'
+MDESC = dict(MDESC, 플리스='후리스 · 뽀글이 · 보아. 폭신하고 따뜻한 털 같은 천 — 후리스 집업 · 뽀글이 점퍼')
 
 
 # 시안을 검토할 때 붙인 설명(만든 사람용)은 앱 화면에서 뺀다.
@@ -576,11 +652,15 @@ def group(g):
     return x
 
 
+# 기본 그림('base') = 처음 값 보기의 그림이어야 한다. 시안의 슬리브리스는 기본 그림이 '끈'(i46)인데 처음 값은 '민소매'(i47)라,
+# 끈을 골라도 '안 바꿈'으로 보고 고른 것 · 옷장에 민소매로 그렸고, '민소매' 보기 칸엔 끈 그림이 나왔다(11/30 찾음).
+BASE_FIX = {'슬리브리스': 'i47'}
+
 specs_out = []
 for s in SPECS:
     kind = SERVER_KIND.get(s['name'], s['name'])
-    # 배율(place)은 원래 기본 그림으로 계산하고, 그리는 기본 그림만 새 것으로(원피스)
-    x = {'slot': s['slot'], 'kind': kind, 'name': s['name'], 'base': DRESS_B.get(s['name'], {}).get('base', s['baseIcon']),
+    # 배율(place)은 원래 기본 그림으로 계산하고, 그리는 기본 그림만 새 것으로(원피스 · 슬리브리스)
+    x = {'slot': s['slot'], 'kind': kind, 'name': s['name'], 'base': BASE_FIX.get(s['name'], DRESS_B.get(s['name'], {}).get('base', s['baseIcon'])),
          'place': place_for(kind, s['baseIcon']), 'groups': [group(g) for g in s['groups']]}
     if s.get('combos'):
         x['combos'] = s['combos']

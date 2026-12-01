@@ -1,10 +1,4 @@
-import {
-  NotoSansKR_400Regular,
-  NotoSansKR_500Medium,
-  NotoSansKR_700Bold,
-  NotoSansKR_800ExtraBold,
-  useFonts,
-} from '@expo-google-fonts/noto-sans-kr';
+import { useFonts } from 'expo-font';
 import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -42,14 +36,24 @@ function analyticsScreen(pathname: string): string {
 }
 
 export default function RootLayout() {
+  // 11/30 은재 님 '동글동글 · 깔끔' 시안: 글꼴 Noto Sans KR → Pretendard(OFL, assets/fonts/Pretendard-LICENSE.txt).
+  // 굵기는 한 단계씩 가볍게 쓴다(theme.ts fonts: bold = SemiBold, extraBold = Bold).
   const [fontsLoaded, fontError] = useFonts({
-    NotoSansKR_400Regular,
-    NotoSansKR_500Medium,
-    NotoSansKR_700Bold,
-    NotoSansKR_800ExtraBold,
+    'Pretendard-Regular': require('../../assets/fonts/Pretendard-Regular.otf'),
+    'Pretendard-Medium': require('../../assets/fonts/Pretendard-Medium.otf'),
+    'Pretendard-SemiBold': require('../../assets/fonts/Pretendard-SemiBold.otf'),
+    'Pretendard-Bold': require('../../assets/fonts/Pretendard-Bold.otf'),
   });
+  // 웹은 글자 사이를 살짝 좁힌다(한글 UI 글꼴 기본 자간이 넓어 보이는 것). 앱(iOS · 안드로이드)은 글꼴 그대로.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const style = document.createElement('style');
+    style.textContent = 'body, body * { letter-spacing: -0.015em; }';
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, []);
 
-  // 웹은 글꼴(4종, 합쳐서 12MB쯤)을 다 받을 때까지 기다리면 그동안 빈 화면이라, 기본 글꼴로 먼저 그리고
+  // 웹은 글꼴(4종, 합쳐서 6MB쯤)을 다 받을 때까지 기다리면 그동안 빈 화면이라, 기본 글꼴로 먼저 그리고
   // 받은 뒤 바뀌게 한다(동료 피드백 11/14). 앱(iOS·안드로이드)은 글꼴이 앱 안에 있어 금방이라 기다린다.
   const ready = Platform.OS === 'web' || fontsLoaded || fontError !== null;
   const session = useSession();

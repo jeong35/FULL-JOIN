@@ -18,6 +18,10 @@ export const colors = {
   tagText: '#4C3CA0',
   danger: '#B33A4A',
   line: '#E6E4ED',
+  // 고르는 칩 테두리(11/30 '버튼처럼'): 안 고른 칩도 버튼으로 보이게 흰 카드 위에서 보이는 회색.
+  chipLine: '#DCDBE2',
+  // 옷 추가 그림 칸의 그림 바탕(11/30): 보라 대신 옅은 회색이라 옷 색이 잘 보이게.
+  tileFill: '#F2F2F5',
   photoPlaceholder: '#ECE9F8',
   progressTrack: '#E4E1EC',
   white: '#FFFFFF',
@@ -32,6 +36,8 @@ export const glass = {
   selectedInnerShadow: '0 1px 4px rgba(30,20,50,0.13)',
   selectedCardShadow: '0 6px 20px rgba(30,20,50,0.12)',
   blurIntensity: 40,
+  // 11/30 '동글동글 · 깔끔'(코디 · 옷장): 유리 대신 꽉 찬 흰 카드 + 아주 옅은 그림자.
+  flatShadow: '0 1px 2px rgba(31,28,38,0.04), 0 6px 20px rgba(31,28,38,0.05)',
 } as const;
 
 // React Native는 fontWeight만으로 굵기별 글꼴 파일을 고르지 못하므로 굵기마다 fontFamily를 따로 쓴다.
@@ -39,10 +45,16 @@ export const glass = {
 const WEB_FALLBACK = Platform.OS === 'web' ? ", -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif" : '';
 
 export const fonts = {
-  regular: `NotoSansKR_400Regular${WEB_FALLBACK}`,
-  medium: `NotoSansKR_500Medium${WEB_FALLBACK}`,
-  bold: `NotoSansKR_700Bold${WEB_FALLBACK}`,
-  extraBold: `NotoSansKR_800ExtraBold${WEB_FALLBACK}`,
+  // 11/30 Pretendard(한 단계 가볍게): bold = SemiBold 600, extraBold = Bold 700.
+  regular: `Pretendard-Regular${WEB_FALLBACK}`,
+  medium: `Pretendard-Medium${WEB_FALLBACK}`,
+  bold: `Pretendard-SemiBold${WEB_FALLBACK}`,
+  extraBold: `Pretendard-Bold${WEB_FALLBACK}`,
+} as const;
+
+// 버튼 모서리 하나로(11/30 은재 님 "버튼을 통일했으면 좋겠어요" → "살짝 둥근 네모로 확정"): 모든 버튼 · 옷장 분류 알약은 모서리 12.
+export const radii = {
+  button: 12,
 } as const;
 
 export const layout = {

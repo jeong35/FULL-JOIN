@@ -47,6 +47,15 @@ export function todayAt(time: string, now = new Date()): Date {
   return at;
 }
 
+// 마이 › 코디 알림에서 켜거나 시간을 바꿀 때 넘기는 기준 시각(11/30 은재 님 "알람을 설정해도 알람이 안 오던데").
+// 예약 함수가 넘긴 시각에 하루를 더하므로 todayAt만 넘기면 오늘 아직 안 된 시간도 내일부터 왔다.
+// 오늘 그 시각까지 1분 넘게 남았으면 하루 앞 날짜를 넘겨 오늘부터, 이미 지났으면 내일부터 오게 한다.
+export function firstReminderBase(time: string, now = new Date()): Date {
+  const at = todayAt(time, now);
+  if (at.getTime() - now.getTime() > 60_000) at.setDate(at.getDate() - 1);
+  return at;
+}
+
 export function scheduleFailText(result: Extract<ScheduleResult, { ok: false }>): string {
   if (result.reason === 'unsupported') {
     return (result.support !== undefined && notificationSupportMessage(result.support)) || '이 브라우저에서는 알림 예약을 지원하지 않아요.';

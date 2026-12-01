@@ -8,7 +8,7 @@ import { kindLabel } from '@/data/catalog';
 import { track } from '@/data/events';
 import { openShop, type ShopTarget } from '@/data/purchase';
 import type { Product } from '@/data/types';
-import { colors, fonts, glass } from '@/theme';
+import { colors, fonts, glass, radii } from '@/theme';
 
 type Props = {
   target: ShopTarget;
@@ -71,13 +71,13 @@ const styles = StyleSheet.create({
   wrap: { gap: 8 },
   title: { fontFamily: fonts.bold, fontSize: 13, color: colors.text },
   exact: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.purpleFill },
-  exactSmall: { height: 42, borderRadius: 10 },
-  exactBig: { height: 46, borderRadius: 12 },
+  exactSmall: { height: 42, borderRadius: radii.button },
+  exactBig: { height: 46, borderRadius: radii.button },
   exactText: { fontFamily: fonts.bold, fontSize: 14, color: colors.onPurpleFill },
   row: { flexDirection: 'row', gap: 6 },
   button: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white, borderWidth: 1, borderColor: glass.border, boxShadow: glass.selectedInnerShadow },
-  buttonSmall: { height: 36, borderRadius: 10 },
-  buttonBig: { height: 44, borderRadius: 12 },
+  buttonSmall: { height: 36, borderRadius: radii.button },
+  buttonBig: { height: 44, borderRadius: radii.button },
   buttonText: { fontFamily: fonts.bold, fontSize: 13, color: colors.textPurple },
   buttonTextBig: { fontSize: 14 },
 });

@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Rect } from 'react-native-svg';
 
@@ -108,8 +108,70 @@ const COLOR_COLUMN_GAP = 10;
 const TILE_GAP = 8;
 const NEUTRAL_HEX = '#D9D3E3';
 const UNKNOWN_FIT = '모르겠어요';
-// 꾸밈 · 소재는 칸에 고른 것만 보이고, 누르면 아래에서 올라오는 시트에서 천 견본 · 설명을 보며 고른다(11/29 "안에 들어가서 고르는 게 나을 것 같은데").
+// 꾸밈 · 소재: 천 견본 · 설명은 아래에서 올라오는 시트에서 본다(11/29 "안에 들어가서 고르는 게 나을 것 같은데").
+// 11/30 은재 님 "한 번 더 선택해야 해서 귀찮지 않을까, 자주 쓰는 건 버튼으로 하고 자세히 누르면 더 선택하게":
+// 칩은 그 종류에 많이 입는 천만, 딱 두 줄(QUICK_ROWS)까지 — 나머지는 '더 보기 ›' 시트에서("소재는 두 줄이면 좋겠어요",
+// 같이 보낸 '선택지를 줄이는 규칙': 고급 옵션 · 안 쓰는 옵션 숨기기). 두 줄에 다 들어가면(신발 · 가방 · 꾸밈) 다 칩으로 두고 시트는 설명용('설명 ›').
 const inSheet = (g: AddItemGroup) => g.ui === 'chips' && (g.role === 'mat' || g.title === '꾸밈');
+const QUICK_ROWS = 2;
+const CHIP_GAP = 8;
+// 종류마다 많이 입는 천(앞에서부터). 여기 없는 천은 칩으로 꺼내지 않고 '더 보기' 시트에만 있다.
+const COMMON_MATERIALS: Partial<Record<Kind, readonly string[]>> = {
+  반소매티셔츠: ['면', '린넨', '니트', '나일론', '울', '데님'],
+  긴소매티셔츠: ['면', '니트', '기모', '린넨', '나일론', '울'],
+  민소매: ['면', '린넨', '니트', '나일론', '데님', '가죽'],
+  셔츠: ['면', '린넨', '데님', '코듀로이', '울', '나일론'],
+  블라우스: ['면', '린넨', '나일론', '니트', '데님'],
+  니트: ['울', '캐시미어', '면', '린넨', '나일론'],
+  맨투맨: ['면', '기모', '플리스', '니트', '나일론', '울'],
+  후드: ['면', '기모', '플리스', '나일론', '니트'],
+  트레이닝상의: ['면', '나일론', '기모', '플리스'],
+  카디건: ['울', '캐시미어', '면', '린넨', '나일론', '플리스'],
+  후드집업: ['면', '기모', '플리스', '나일론', '니트'],
+  베스트: ['니트', '울', '플리스', '나일론', '면', '퍼', '데님'],
+  슬랙스: ['울', '면', '린넨', '나일론', '코듀로이', '기모'],
+  코튼팬츠: ['면', '린넨', '코듀로이', '기모', '나일론'],
+  카고팬츠: ['면', '나일론', '데님', '린넨', '코듀로이'],
+  조거팬츠: ['면', '나일론', '기모', '플리스', '린넨'],
+  숏팬츠: ['면', '데님', '린넨', '나일론', '니트'],
+  미니스커트: ['데님', '면', '울', '가죽', '니트', '코듀로이', '스웨이드'],
+  미디스커트: ['면', '린넨', '데님', '울', '니트', '나일론', '가죽'],
+  롱스커트: ['면', '린넨', '데님', '니트', '울', '나일론'],
+  점프수트: ['면', '데님', '린넨', '나일론', '니트'],
+  미니원피스: ['면', '린넨', '니트', '데님', '울', '나일론'],
+  미디원피스: ['면', '린넨', '니트', '데님', '울', '나일론'],
+  롱원피스: ['면', '린넨', '니트', '데님', '울', '나일론'],
+  재킷: ['울', '면', '린넨', '코듀로이', '나일론', '데님', '가죽'],
+  트위드자켓: ['울', '면', '니트'],
+  점퍼: ['나일론', '면', '플리스', '가죽', '데님', '코듀로이'],
+  야상: ['면', '나일론', '퍼'],
+  퍼코트: ['퍼', '울', '스웨이드'],
+  숏코트: ['울', '캐시미어', '나일론', '퍼', '스웨이드'],
+  하프코트: ['울', '캐시미어', '나일론', '퍼', '스웨이드'],
+  롱코트: ['울', '캐시미어', '나일론', '퍼', '스웨이드'],
+  트렌치코트: ['면', '나일론', '가죽', '울'],
+  숏패딩: ['나일론', '퍼', '면'],
+  롱패딩: ['나일론', '퍼', '면'],
+  경량패딩: ['나일론', '면'],
+  모자: ['면', '니트', '울', '데님', '나일론', '코듀로이', '퍼'],
+  벨트: ['가죽', '면', '스웨이드', '데님', '나일론'],
+};
+
+/** 칩 너비들을 한 줄 폭(box)에 순서대로 채웠을 때 몇 줄이 되는지(flexWrap과 같게). */
+function rowsOf(widths: readonly number[], box: number): number {
+  let rows = 1;
+  let x = 0;
+  for (const w of widths) {
+    const need = x === 0 ? w : x + CHIP_GAP + w;
+    if (need > box && x > 0) {
+      rows += 1;
+      x = w;
+    } else {
+      x = need;
+    }
+  }
+  return rows;
+}
 const DECO_NOTES: Record<string, string> = {
   레이스: '구멍 뚫린 꽃 · 무늬 천을 덧댄 것 — 블라우스 · 원피스 장식',
   시스루: '속이 비치는 얇은 천',
@@ -311,7 +373,8 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
           </View>
         )}
 
-        {mainGroups.map((g) => (
+        {/* 조건이 있는 칸(과잠일 때만 '팔 색', 12/01)은 조건이 맞을 때만 */}
+        {mainGroups.filter((g) => visible(g, sel)).map((g) => (
           <View key={g.title} style={styles.section}>
             <Text style={styles.sectionTitle}>
               {g.label ?? g.title}
@@ -347,7 +410,14 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
                       {g.note ? <Text style={styles.note}> · {g.note}</Text> : null}
                     </Text>
                     {inSheet(g) ? (
-                      <ChoiceField group={g} chosen={sel[g.title] ?? []} swatch={(v) => swatchOf(v, 22)} onPress={() => setSheet(g.title)} />
+                      <QuickChoices
+                        group={g}
+                        kind={kind}
+                        chosen={sel[g.title] ?? []}
+                        swatch={(v) => swatchOf(v, 18)}
+                        onChoose={(v) => choose(g, v)}
+                        onMore={() => setSheet(g.title)}
+                      />
                     ) : (
                       <GroupOptions group={g} {...groupProps} />
                     )}
@@ -517,40 +587,111 @@ function GroupOptions({ group, art, spec, sel, kind, color, fit, ovKey, pattern,
   );
 }
 
-// 꾸밈 · 소재 칸: 고른 것(작은 천 견본 + 이름)만 한 줄로. 누르면 시트가 열린다. 이름에 들어 있어 정해진 칸(데님팬츠의 데님 등)은 못 바꾼다.
-function ChoiceField({ group, chosen, swatch, onPress }: {
+// 꾸밈 · 소재 칸: 많이 입는 천(작은 천 견본 + 이름)부터 두 줄까지 칩으로 바로 누른다. 끝의 '더 보기 ›'(다 보이면 '설명 ›')를 누르면 시트가 열린다.
+// 칩 너비는 화면에서 재서(보이지 않는 줄) 두 줄에 맞춘다. 시트에서 고른 천은 두 줄 밖이어도 칩 줄에 같이 보인다.
+// 이름에 들어 있어 정해진 칸(데님팬츠의 데님 등)은 그 칩 하나만, 못 바꾼다.
+const MORE_KEY = ' more';
+const ABOUT_KEY = ' about';
+
+function QuickChoices({ group, kind, chosen, swatch, onChoose, onMore }: {
   group: AddItemGroup;
+  kind: Kind;
   chosen: readonly string[];
   swatch: (v: string) => ReactNode;
-  onPress: () => void;
+  onChoose: (value: string) => void;
+  onMore: () => void;
 }) {
-  const picked = group.options.map(option).filter((o) => !o.hide && chosen.includes(o.v));
+  const [box, setBox] = useState(0);
+  const [widths, setWidths] = useState<Readonly<Record<string, number>>>({});
+  const options = group.options.map(option).filter((o) => !o.hide);
   const fixed = group.fixed === true;
+  const common = (group.role === 'mat' ? COMMON_MATERIALS[kind] : undefined) ?? [];
+  const ordered = [
+    ...common.flatMap((v) => options.filter((o) => o.v === v)),
+    ...options.filter((o) => !common.includes(o.v)),
+  ];
+  const keys = [...ordered.map((o) => o.v), MORE_KEY, ABOUT_KEY];
+  const measured = box > 0 && keys.every((k) => widths[k] !== undefined);
+
+  // 칩으로 꺼내 둘 후보: 많이 입는 천만(안 입는 천은 '더 보기'에만). 정한 목록이 없는 칸(신발 · 가방 · 꾸밈)은 전부.
+  const pool = common.length > 0 ? ordered.filter((o) => common.includes(o.v)).length : ordered.length;
+  // 후보 앞에서부터 몇 개까지 두 줄(+ 끝 칩)에 들어가는지. 고른 것은 늘 보인다. 재기 전에는 앞 4개.
+  let count = Math.min(4, pool);
+  if (measured) {
+    count = 0;
+    for (let k = pool; k > 0; k -= 1) {
+      const items = ordered.filter((o, i) => i < k || chosen.includes(o.v));
+      const tail = items.length === ordered.length ? widths[ABOUT_KEY] : widths[MORE_KEY];
+      if (rowsOf([...items.map((o) => widths[o.v]), tail], box) <= QUICK_ROWS) {
+        count = k;
+        break;
+      }
+    }
+  }
+  const shown = fixed
+    ? options.filter((o) => chosen.includes(o.v))
+    : ordered.filter((o, i) => i < count || chosen.includes(o.v));
+  const all = shown.length === ordered.length;
+  const name = group.label ?? group.title;
+  const remember = (key: string, w: number) => setWidths((prev) => (prev[key] === w ? prev : { ...prev, [key]: w }));
+
+  const chipBody = (o: (typeof options)[number], selected: boolean) => (
+    <>
+      {swatch(o.v)}
+      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{o.label ?? o.v}</Text>
+    </>
+  );
+  const width = (key: string) => (e: LayoutChangeEvent) => remember(key, Math.ceil(e.nativeEvent.layout.width));
+
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={fixed}
-      accessibilityRole="button"
-      accessibilityLabel={`${group.label ?? group.title} 고르기${picked.length ? `, ${picked.map((o) => o.label ?? o.v).join(', ')} 골랐어요` : ''}`}
-      style={[styles.field, picked.length > 0 && styles.fieldOn]}>
-      {picked.length > 0 ? (
-        <View style={styles.fieldPicked}>
-          {picked.slice(0, 3).map((o) => (
-            <View key={o.v}>{swatch(o.v)}</View>
-          ))}
-          <Text style={styles.fieldValue} numberOfLines={1}>
-            {picked.map((o) => o.label ?? o.v).join(' · ')}
-          </Text>
-        </View>
-      ) : (
-        <Text style={styles.fieldEmpty}>안 골랐어요</Text>
+    <View style={styles.chips} onLayout={(e) => setBox(Math.floor(e.nativeEvent.layout.width))}>
+      {shown.map((o) => {
+        const selected = chosen.includes(o.v);
+        return (
+          <Pressable
+            key={o.v}
+            onPress={() => onChoose(o.v)}
+            disabled={fixed}
+            accessibilityRole="button"
+            accessibilityLabel={o.label ?? o.v}
+            accessibilityState={{ selected, disabled: fixed }}
+            style={[styles.chip, styles.chipWithSwatch, selected && styles.chipSelected]}>
+            {chipBody(o, selected)}
+          </Pressable>
+        );
+      })}
+      {!fixed && (
+        <Pressable
+          onPress={onMore}
+          accessibilityRole="button"
+          accessibilityLabel={all ? `${name} 설명 보기` : `${name} 더 보기`}
+          style={[styles.chip, styles.chipMore]}>
+          <Text style={styles.chipMoreText}>{all ? '설명 ›' : '더 보기 ›'}</Text>
+        </Pressable>
       )}
-      {!fixed && <Text style={styles.fieldGo}>{picked.length ? '바꾸기 ›' : '고르기 ›'}</Text>}
-    </Pressable>
+      {/* 너비 재는 줄: 같은 모양의 그냥 칸(버튼 아님) — 보이지 않고, 눌리거나 초점이 가지 않고, 화면 읽기에도 안 읽힌다. */}
+      {!fixed && (
+        <View style={styles.measure} pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants">
+          <View style={styles.measureRow}>
+            {ordered.map((o) => (
+              <View key={o.v} onLayout={width(o.v)} style={[styles.chip, styles.chipWithSwatch, chosen.includes(o.v) && styles.chipSelected]}>
+                {chipBody(o, chosen.includes(o.v))}
+              </View>
+            ))}
+            <View onLayout={width(MORE_KEY)} style={[styles.chip, styles.chipMore]}>
+              <Text style={styles.chipMoreText}>더 보기 ›</Text>
+            </View>
+            <View onLayout={width(ABOUT_KEY)} style={[styles.chip, styles.chipMore]}>
+              <Text style={styles.chipMoreText}>설명 ›</Text>
+            </View>
+          </View>
+        </View>
+      )}
+    </View>
   );
 }
 
-// 그림 칸: 옷 추가의 종류 그림 칸과 같은 각진 네모(11/04 화면 모양 결정).
+// 그림 칸: 옷 추가의 종류 카드와 같은 모양(11/04 각진 네모 → 11/30 둥근 흰 카드 A안).
 function Tile({
   label,
   width,
@@ -813,23 +954,28 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: TILE_GAP,
   },
+  // 11/30 은재 님 "옷 디테일 선택할 때 버튼이 버튼처럼 있고 색이 변했으면": 칸은 옅은 회색 테두리, 고르면 보라 테두리 + 옅은 보라 바탕
+  // ("색이 너무 진한 것 같아요" → 테두리는 중간 보라).
   tile: {
     padding: 4,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.line,
     backgroundColor: colors.white,
   },
   tileSelected: {
     padding: 3,
     borderWidth: 2,
     borderColor: colors.purpleStrong,
+    backgroundColor: colors.purpleTint,
     boxShadow: glass.selectedCardShadow,
   },
   tileImage: {
     height: 58,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.photoPlaceholder,
+    backgroundColor: colors.tileFill,
   },
   tileLabel: {
     marginTop: 5,
@@ -849,18 +995,18 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  // 칩도 버튼처럼(11/30): 안 고른 칩은 회색 테두리, 고르면 연보라로 채우고 진한 보라 글자(주 버튼 '옷장에 넣기'와 같은 색).
   chip: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.chipLine,
   },
   chipSelected: {
-    backgroundColor: colors.white,
-    borderColor: colors.purpleLine,
-    borderWidth: 1.5,
+    backgroundColor: colors.purpleFill,
+    borderColor: colors.purpleFill,
   },
   chipDisabled: {
     opacity: 0.45,
@@ -872,48 +1018,43 @@ const styles = StyleSheet.create({
   },
   chipTextSelected: {
     fontFamily: fonts.bold,
-    color: colors.textPurple,
+    color: colors.onPurpleFill,
   },
-  field: {
-    minHeight: 46,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: glass.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  fieldOn: {
-    borderColor: colors.purpleLine,
-    borderWidth: 1.5,
-  },
-  fieldPicked: {
-    flex: 1,
-    minWidth: 0,
+  // 천 견본이 붙은 칩: 견본만큼 왼쪽을 덜 띄운다(칩 높이는 다른 칩과 같게).
+  chipWithSwatch: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    paddingLeft: 7,
+    paddingVertical: 7,
   },
-  fieldValue: {
-    flexShrink: 1,
-    marginLeft: 2,
+  chipMore: {
+    justifyContent: 'center',
+    borderColor: colors.purpleLine,
+  },
+  chipMoreText: {
     fontFamily: fonts.bold,
     fontSize: 13,
     color: colors.textPurple,
   },
-  fieldEmpty: {
-    flex: 1,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    color: colors.textSecondary,
+  // 칩 너비 재는 줄: 높이 0 · 넘치는 건 잘라서 화면 폭에 영향이 없게, 안쪽 줄은 넉넉한 폭에 한 줄로.
+  measure: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: '100%',
+    height: 0,
+    overflow: 'hidden',
+    opacity: 0,
   },
-  fieldGo: {
-    fontFamily: fonts.bold,
-    fontSize: 12,
-    color: colors.textPurple,
+  measureRow: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: 2000,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: CHIP_GAP,
   },
   shapes: {
     marginTop: 10,
