@@ -37,7 +37,8 @@ const SILVER = { dark: '#6F737D', light: '#DCDEE4' };
 const SILVER_COLORS: ReadonlySet<Color> = new Set<Color>([
   '실버', '그레이', '화이트', '차콜', '네이비', '블루', '스카이블루', '민트', '라벤더', '퍼플', '연청', '중청', '진청', '흑청',
 ]);
-const BRAND_FILL = '#CEC0F0';
+// 11/30 은재 님 '가 + 흰 옷': 색을 고르기 전 종류 그림은 흰 옷 + 검은 선(칸 바탕은 옅은 보라 그대로).
+const BRAND_FILL = '#FFFFFF';
 const NEUTRAL_FILL = '#D9D3E3';
 // 멀티(4색 줄무늬)일 때만 쓰는 중립 색.
 const MULTI_TONES = {
@@ -59,6 +60,8 @@ const ARGYLE_DASH_WIDTH = 0.2;
 // 하프집업 지퍼 이빨(11/27 "너무 지퍼가 눈에 띄는 것만 아니면"): 은색 대신 안쪽 선 색의 가는 점선.
 const ZIP_WIDTH = 0.5;
 const ARGYLE_LINE_WIDTH = 0.55;
+// 과잠 똑딱단추 윤곽선(12/01): 단추가 작아 옷 윤곽선보다 훨씬 가늘게
+const SNAP_OUTLINE = 0.35;
 
 function labGap(a: string, b: string): number {
   const [p, q] = [toLab(a), toLab(b)];
@@ -384,6 +387,10 @@ export function KindIcon({
         ))}
         {layers.dots.map(([cx, cy, r], i) => (
           <Circle key={`c${i}`} cx={cx} cy={cy} r={r} fill={tone.detail} />
+        ))}
+        {/* 과잠 똑딱단추(12/01): 팔 색으로 칠하고 가는 윤곽선 — 가운데 여밈 선 위에 찍힌다. */}
+        {(shown?.snaps ?? []).map(([cx, cy, r], i) => (
+          <Circle key={`sn${i}`} cx={cx} cy={cy} r={r} fill={argyleFill} stroke={tone.outline} strokeWidth={SNAP_OUTLINE * k} />
         ))}
       </G>
       </G>

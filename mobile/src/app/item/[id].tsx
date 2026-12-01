@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ItemIcon } from '@/components/WardrobeIcon';
@@ -10,7 +10,8 @@ import { track } from '@/data/events';
 import { pickPhoto, startPhotoDraft } from '@/data/photoAdd';
 import { findWardrobeItem, useWardrobeState } from '@/data/store';
 import { removeWardrobePhotos, useClosetView, useWardrobePhoto } from '@/data/wardrobePhotos';
-import { colors, fonts, glass, layout } from '@/theme';
+import { Bone, SkeletonPulse } from '@/components/Skeleton';
+import { colors, fonts, glass, layout, radii } from '@/theme';
 
 // 옷 자세히(11/22 시안). 그림이 먼저 보이고, 사진을 넣은 옷은 옆으로 넘기면 내 옷 사진이 나온다.
 // 옷장을 '사진'으로 보고 있으면 사진이 먼저 나온다. 여기서 사진을 넣거나 바꾸거나 뺄 수 있다.
@@ -34,7 +35,12 @@ export default function ItemDetailScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <DetailHeader title="옷 자세히" onBack={() => router.back()} />
         {wardrobe.status === 'loading' || wardrobe.status === 'idle' ? (
-          <ActivityIndicator style={styles.loading} color={colors.purpleStrong} />
+          // 11/30 불러오는 중에는 옷 그림 · 이름 자리를 회색으로.
+          <SkeletonPulse style={styles.skeleton} label="옷을 불러오는 중">
+            <Bone width="100%" height={300} radius={20} />
+            <Bone width="34%" height={20} radius={8} />
+            <Bone width="52%" height={13} radius={6} />
+          </SkeletonPulse>
         ) : (
           <Text style={styles.missing}>이 옷을 찾지 못했어요. 옷장에서 지웠을 수 있어요.</Text>
         )}
@@ -163,8 +169,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-  loading: {
-    marginTop: 40,
+  skeleton: {
+    gap: 12,
+    paddingHorizontal: layout.screenPaddingX,
+    paddingTop: 8,
   },
   missing: {
     margin: layout.screenPaddingX,
@@ -272,7 +280,7 @@ const styles = StyleSheet.create({
   smallButton: {
     flex: 1,
     height: 42,
-    borderRadius: 12,
+    borderRadius: radii.button,
     backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',

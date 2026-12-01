@@ -6,7 +6,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
-import { colors, fonts, layout } from '@/theme';
+import { colors, fonts, layout, radii } from '@/theme';
 
 export type Choice = { v: string; label: string; desc?: string };
 
@@ -92,9 +92,9 @@ const styles = StyleSheet.create({
   check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: colors.purpleStrong, alignItems: 'center', justifyContent: 'center' },
   checkOn: { backgroundColor: colors.textPurple, borderColor: colors.textPurple },
   foot: { flexDirection: 'row', gap: 8, marginHorizontal: layout.screenPaddingX, marginTop: 4 },
-  clear: { flex: 1, height: 50, borderRadius: 14, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.purpleLine, alignItems: 'center', justifyContent: 'center' },
+  clear: { flex: 1, height: 50, borderRadius: radii.button, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.purpleLine, alignItems: 'center', justifyContent: 'center' },
   clearOff: { opacity: 0.45 },
   clearText: { fontFamily: fonts.bold, fontSize: 15, color: colors.textPurple },
-  done: { flex: 2, height: 50, borderRadius: 14, backgroundColor: colors.purpleFill, alignItems: 'center', justifyContent: 'center' },
+  done: { flex: 2, height: 50, borderRadius: radii.button, backgroundColor: colors.purpleFill, alignItems: 'center', justifyContent: 'center' },
   doneText: { fontFamily: fonts.bold, fontSize: 15, color: colors.onPurpleFill },
 });

@@ -15,6 +15,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HintBubble } from '@/components/HintBubble';
+import { ArchiveSkeleton, FeedSkeleton } from '@/components/Skeleton';
 import { FeedPhoto, PHOTO_GAP, splitColumns } from '@/components/FeedPhoto';
 import { useTabScrollBottom } from '@/components/tabBarSpace';
 import { BookmarkIcon, SearchIcon } from '@/components/Icons';
@@ -30,7 +31,7 @@ import { useSession } from '@/data/session';
 import { tasteSuggestionFor, type TasteSuggestion } from '@/data/tasteSuggest';
 import { heartStyleImage, loadArchive, loadFeed, unheartStyleImage, useArchiveState, useFeedState, useIsUnhearting, useSaved } from '@/data/store';
 import type { ArchiveImage, Season } from '@/data/types';
-import { colors, fonts, layout } from '@/theme';
+import { colors, fonts, layout, radii } from '@/theme';
 
 // 홈 피드. 모양은 design/screens/10-home-feed.html을 따른다.
 // 사진은 서버(GET /feed)에서 받은 실제 사진이다. 사진은 화면 끝까지, 사이는 2px(DESIGN.md 4절).
@@ -245,12 +246,8 @@ export function PhotoBoardScreen({ mode }: { mode: Folder }) {
 
   let body;
   if (folder === '피드' && feed.data.length === 0 && feed.status !== 'error') {
-    body = (
-      <View style={styles.center}>
-        <ActivityIndicator color={colors.textPurple} />
-        <Text style={styles.centerText}>사진을 불러오는 중이에요</Text>
-      </View>
-    );
+    // 11/30 불러오는 중에는 곧 나올 사진 자리를 회색으로(돌아가는 동그라미 대신).
+    body = <FeedSkeleton gap={PHOTO_GAP} />;
   } else if (folder === '피드' && feed.data.length === 0) {
     body = (
       <View style={styles.center}>
@@ -265,10 +262,12 @@ export function PhotoBoardScreen({ mode }: { mode: Folder }) {
         <SmallWhiteButton label="저장 보기" onPress={() => changeFolder('모든 저장')} />
       </View>
     );
+  } else if (folder !== '피드' && archive.data.length === 0 && (archive.status === 'loading' || archive.status === 'idle')) {
+    // 11/30 불러오는 중에는 저장 사진 자리를 회색으로(전에는 불러오는 동안 '저장 버튼을 눌러 보세요'가 먼저 보였다).
+    body = <ArchiveSkeleton gap={ARCHIVE_GAP} />;
   } else if (folder !== '피드' && archive.data.length === 0 && archive.status !== 'error') {
     body = (
       <View style={styles.center}>
-        {archive.status === 'loading' && <ActivityIndicator color={colors.textPurple} />}
         <Text style={styles.centerText}>마음에 드는 사진의 저장 버튼을 눌러 보세요</Text>
       </View>
     );
@@ -746,7 +745,7 @@ const styles = StyleSheet.create({
     gap: 3,
     height: 30,
     paddingHorizontal: 11,
-    borderRadius: 8,
+    borderRadius: radii.button,
     backgroundColor: 'rgba(255,255,255,0.75)',
   },
   pillActive: {

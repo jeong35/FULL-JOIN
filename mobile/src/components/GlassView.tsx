@@ -8,6 +8,8 @@ import { glass } from '@/theme';
 
 type Props = {
   radius: number;
+  // 11/30 '동글동글 · 깔끔'(코디 · 옷장): 유리 효과 없이 꽉 찬 흰 카드 + 아주 옅은 그림자.
+  flat?: boolean;
   // 바탕 흰색 진하기(기본 glass.background). 글자가 많이 겹치는 곳(떠 있는 탭바)은 조금 더 진하게.
   tint?: string;
   style?: StyleProp<ViewStyle>;
@@ -16,8 +18,9 @@ type Props = {
 
 // design/DESIGN.md 5절: BlurView를 뒤에 깔고, 위에 반투명 흰 배경 + 흰 테두리 1px + 옅은 그림자.
 // 11/26: 유리처럼 반짝이게 — 위 가장자리의 빛과 비스듬한 빛줄기를 한 겹 더 얹는다.
-export function GlassView({ radius, tint, style, children }: Props) {
+export function GlassView({ radius, flat = false, tint, style, children }: Props) {
   const shine = `shine${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  if (flat) return <View style={[styles.flat, { borderRadius: radius }, style]}>{children}</View>;
   return (
     <View style={[styles.base, { borderRadius: radius }, style]}>
       <View style={[StyleSheet.absoluteFill, styles.layer, { borderRadius: radius, overflow: 'hidden' }]}>
@@ -48,6 +51,10 @@ export function GlassView({ radius, tint, style, children }: Props) {
 }
 
 const styles = StyleSheet.create({
+  flat: {
+    backgroundColor: '#FFFFFF',
+    boxShadow: glass.flatShadow,
+  },
   base: {
     borderWidth: 1,
     borderColor: glass.border,

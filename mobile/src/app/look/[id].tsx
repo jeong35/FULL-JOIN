@@ -16,7 +16,7 @@ import { loadArchive, loadWardrobe } from '@/data/store';
 import { useRecommendation } from '@/data/useRecommendation';
 import { useClosetView, useWardrobePhotos } from '@/data/wardrobePhotos';
 import { loadWeather } from '@/data/weather';
-import { colors, fonts, glass, layout } from '@/theme';
+import { colors, fonts, glass, layout, radii } from '@/theme';
 
 // 펼쳐 놓는 자리(판 360×470 기준 왼쪽·위·크기·기울기). 같은 자리에 두 벌이면 다음 칸을 쓴다.
 const SPOTS: Record<Slot, readonly { left: number; top: number; size: number; rotate: number }[]> = {
@@ -162,7 +162,7 @@ const styles = StyleSheet.create({
   spot: { position: 'absolute' },
   spotBadge: { position: 'absolute', left: 6, top: -14, zIndex: 1, borderRadius: 13 },
   shadow: { filter: 'drop-shadow(0 10px 14px rgba(40,30,20,0.16))' },
-  compare: { position: 'absolute', right: 12, bottom: 12, height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.92)', justifyContent: 'center' },
+  compare: { position: 'absolute', right: 12, bottom: 12, height: 34, paddingHorizontal: 14, borderRadius: radii.button, backgroundColor: 'rgba(255,255,255,0.92)', justifyContent: 'center' },
   compareText: { fontFamily: fonts.bold, fontSize: 12, color: colors.text },
   section: { gap: 8 },
   sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
@@ -176,9 +176,9 @@ const styles = StyleSheet.create({
   tipLabel: { width: 52, fontFamily: fonts.bold, fontSize: 13, lineHeight: 20, color: colors.textPurple },
   tipText: { flex: 1, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, color: colors.text },
   actions: { flexDirection: 'row', gap: 8 },
-  choose: { flex: 1, height: 52, borderRadius: 14, backgroundColor: colors.purpleFill, alignItems: 'center', justifyContent: 'center' },
+  choose: { flex: 1, height: 52, borderRadius: radii.button, backgroundColor: colors.purpleFill, alignItems: 'center', justifyContent: 'center' },
   chooseDone: { opacity: 0.6 },
   chooseText: { fontFamily: fonts.bold, fontSize: 15, color: colors.onPurpleFill },
-  iconButton: { width: 64, height: 52, borderRadius: 14, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: 64, height: 52, borderRadius: radii.button, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, alignItems: 'center', justifyContent: 'center' },
   next: { fontFamily: fonts.bold, fontSize: 14, color: colors.textPurple },
 });

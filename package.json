@@ -42,6 +42,7 @@
     "check:event-db-contract": "node scripts/check-event-db-contract.mjs",
     "test:event-db-contract:local": "node scripts/check-event-db-contract.mjs --local-db",
     "check:weather": "node scripts/check-weather.mjs",
+    "check:reminder-message": "node scripts/check-reminder-message.mjs",
     "check:wardrobe-expansion": "node scripts/check-wardrobe-expansion.mjs",
     "check:review-publish": "node scripts/check-review-publish.mjs",
     "import:style-images": "node --env-file-if-exists=.env --env-file-if-exists=supabase/.env.functions scripts/import-style-images.mjs",
@@ -54,7 +55,7 @@
     "test:server": "node --test --test-reporter=spec tests/test_server_contract.ts",
     "test:similarity": "node --test --test-reporter=spec tests/test_garment_similarity.ts tests/test_matching_integration.ts",
     "check:mobile": "npm --prefix mobile run typecheck && npm --prefix mobile run lint",
-    "check": "npm run check:harness && npm run check:analysis-contract && npm run check:product-metadata && npm run check:review-publish && npm run check:heart-response && npm run check:decision && npm run check:outfits && npm run check:archive && npm run check:chat && npm run check:chat-grounding && npm run check:match-explanations && npm run check:match-reason-ui && npm run check:events && npm run check:event-db-contract && npm run check:weather && npm run check:wardrobe-expansion && npm run check:private-beta-auth && npm run check:beta-auto-signup && npm run check:syntax && npm run check:types && npm run test:golden && npm run test:server && npm run test:similarity && npm run test:chat03 && npm run test:llmops && npm run test:llmops-alerts && npm run test:auth-policy && npm run test:api-auth && npm run test:chat-history && npm run test:admin-metrics && npm run test:feed-filter && npm run test:photo-batch && npm run test:action-chat && npm run test:chat-navigation"
+    "check": "npm run check:harness && npm run check:analysis-contract && npm run check:product-metadata && npm run check:review-publish && npm run check:heart-response && npm run check:decision && npm run check:outfits && npm run check:archive && npm run check:chat && npm run check:chat-grounding && npm run check:match-explanations && npm run check:match-reason-ui && npm run check:events && npm run check:event-db-contract && npm run check:weather && npm run check:reminder-message && npm run check:wardrobe-expansion && npm run check:private-beta-auth && npm run check:beta-auto-signup && npm run check:syntax && npm run check:types && npm run test:golden && npm run test:server && npm run test:similarity && npm run test:chat03 && npm run test:llmops && npm run test:llmops-alerts && npm run test:auth-policy && npm run test:api-auth && npm run test:chat-history && npm run test:admin-metrics && npm run test:feed-filter && npm run test:photo-batch && npm run test:action-chat && npm run test:chat-navigation"
   },
   "engines": {
     "node": ">=22.18"

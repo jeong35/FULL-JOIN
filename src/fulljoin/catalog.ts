@@ -70,7 +70,7 @@ const detailsSchema = z.object({
   "털": z.enum(["짧은 털", "긴 털", "뽀글"]).optional(),
   "어깨": z.enum(["민소매", "끈", "끈 없음"]).optional(),
   "소매": z.enum(["끈", "민소매", "반팔", "긴팔"]).optional(),
-  "모양": z.enum(["블루종", "바람막이", "캡", "비니", "베레모"]).optional(),
+  "모양": z.enum(["블루종", "바람막이", "과잠", "캡", "비니", "베레모"]).optional(),
   "길이": z.enum(["발목", "숏", "앵클", "미들", "롱", "중목", "긴 양말"]).optional(),
   "두께": z.enum(["비침", "기모"]).optional(),
   "무늬 모양": z.enum([
@@ -81,6 +81,8 @@ const detailsSchema = z.object({
   "프린팅 색": z.enum(COLORS).optional(),
   "노르딕 색": z.enum(COLORS).optional(),
   "아가일 색": z.enum(COLORS).optional(),
+  // 과잠 소매 · 시보리 줄 · 단추 색(12/01, 점퍼 › 모양 '과잠')
+  "팔 색": z.enum(COLORS).optional(),
 }).strict();
 
 const UPPER_FITS = ["슬림", "레귤러", "오버사이즈"] as const;
@@ -185,6 +187,12 @@ export const wardrobeInputSchema = z.object({
   }
   if (value.details["노르딕 색"] !== undefined && !String(value.details["짜임"] ?? "").startsWith("노르딕")) {
     context.addIssue({ code: "custom", path: ["details", "노르딕 색"], message: "노르딕 색은 노르딕 짜임과 함께 골라 주세요" });
+  }
+  if (value.details["모양"] === "과잠" && value.kind !== "점퍼") {
+    context.addIssue({ code: "custom", path: ["details", "모양"], message: "과잠은 점퍼에서 골라 주세요" });
+  }
+  if (value.details["팔 색"] !== undefined && value.details["모양"] !== "과잠") {
+    context.addIssue({ code: "custom", path: ["details", "팔 색"], message: "팔 색은 과잠과 함께 골라 주세요" });
   }
 });
 

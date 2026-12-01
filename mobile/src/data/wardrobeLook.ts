@@ -82,8 +82,8 @@ export type PackedArt = {
   paths: string[];
   icons: Record<string, PackedIcon>;
   weaves: Record<string, number[] | { t: number[]; z?: 1 }>;
-  /** 무늬 아가일(니트·카디건·베스트): f 칠할 면 · l 선 · s 실선(가슴 띠 · 세로 띠) */
-  argyles?: Record<string, { f: number[]; l: number[]; s?: 1 }>;
+  /** 무늬 아가일(니트·카디건·베스트): f 칠할 면 · l 선 · s 실선(가슴 띠 · 세로 띠). 과잠(vs|…)은 c 똑딱단추 [x, y, r]도. */
+  argyles?: Record<string, { f: number[]; l: number[]; s?: 1; c?: [number, number, number][] }>;
   specs: AddItemSpec[];
   materialNotes: Record<string, string>;
 };
@@ -106,8 +106,9 @@ export type ArtIcon = KindIconLayers & {
 /** 짜임·털 결. soft면 털처럼 가늘고 옅게 긋는다. fuzz(앙고라)면 두 색 털 결 + 그림의 가장자리 털(fuzz 층). */
 export type Overlay = { lines: string[]; soft: boolean; fuzz?: boolean };
 
-/** 무늬 아가일 그림: 칠할 마름모 면 · 선(점선 사선, solid면 마름모 테두리 · 지그재그 실선). */
-export type ArgyleArt = { fills: string[]; lines: string[]; solid: boolean };
+/** 무늬 아가일 그림: 칠할 마름모 면 · 선(점선 사선, solid면 마름모 테두리 · 지그재그 실선).
+ *  과잠(12/01)도 같은 틀: 칠할 면 = 소매 · 시보리 줄 · 주머니 테두리, snaps = 똑딱단추(맨 위에 같은 색 + 윤곽선). */
+export type ArgyleArt = { fills: string[]; lines: string[]; solid: boolean; snaps: [number, number, number][] };
 /** 그릴 아가일: 그림 + 마름모 색('아가일 색' 칸, 안 고르면 null — 옷 색에 맞춘 색). */
 export type Argyle = ArgyleArt & { color: Color | null };
 
@@ -151,7 +152,7 @@ function unpack(packed: PackedArt): WardrobeArt {
   }
   const argyles: Record<string, ArgyleArt> = {};
   for (const [key, a] of Object.entries(packed.argyles ?? {})) {
-    argyles[key] = { fills: P(a.f), lines: P(a.l), solid: a.s === 1 };
+    argyles[key] = { fills: P(a.f), lines: P(a.l), solid: a.s === 1, snaps: a.c ?? [] };
   }
   return { icons, weaves, argyles, specs: packed.specs, materialNotes: packed.materialNotes };
 }
@@ -415,7 +416,18 @@ export type Print = { lines: readonly string[]; color: Color | null };
 export const ARGYLE_COLOR_GROUP = '아가일 색';
 
 /** 고른 아가일(니트·카디건·베스트). 아가일이 아니거나 그림이 없는 종류면 null. fit이 null이면 레귤러 그림. */
+/** 과잠(점퍼 › 모양 '과잠', 12/01): 소매 · 시보리 줄 · 단추를 칠할 색('팔 색' 칸, 안 고르면 null — 옷 색에 맞춘 색). */
+export const VARSITY = '과잠';
+export const ARM_COLOR_GROUP = '팔 색';
+
 export function argyleFor(art: WardrobeArt, spec: AddItemSpec, sel: Selection, fit: VisualFit | null): Argyle | null {
+  // 과잠은 아가일처럼 시안 그림 위에 팔 색 면을 칠한다(sleeves/varsity_build.py, 핏별).
+  if (sel['모양']?.[0] === VARSITY) {
+    const key = `vs|${spec.name}|${VARSITY}`;
+    const fitKey = fit === '슬림' || fit === '오버사이즈' ? `${key}@${fit}` : null;
+    const v = (fitKey !== null ? art.argyles[fitKey] : undefined) ?? art.argyles[key];
+    return v ? { ...v, color: (sel[ARM_COLOR_GROUP]?.[0] as Color | undefined) ?? null } : null;
+  }
   const shapes = argyleShapes(spec);
   if (!shapes || sel['무늬']?.[0] !== '아가일') return null;
   const chosen = sel[PATTERN_SHAPE_GROUP]?.[0];

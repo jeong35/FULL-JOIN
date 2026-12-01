@@ -7,3 +7,7 @@ enable_anonymous_sign_ins = true
 
 [functions.api]
 verify_jwt = false
+
+# 알림 발송(pg_cron → /notifications/dispatch)은 로그인 토큰 없이 부른다. 꼭 끈 채로 배포한다(11/30).
+[functions.notifications]
+verify_jwt = false

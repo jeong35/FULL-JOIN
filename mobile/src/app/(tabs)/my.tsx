@@ -3,18 +3,21 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { GlassView } from '@/components/GlassView';
+import { PinIcon, RegionSheet } from '@/components/RegionSheet';
 import { TimeField } from '@/components/TimeField';
 import { useTabScrollBottom } from '@/components/tabBarSpace';
 import { TabScreen } from '@/components/TabScreen';
 import { SmallWhiteButton } from '@/components/ui';
 import { track } from '@/data/events';
-import { saveNotificationSettings, useNotificationSettings } from '@/data/notificationSettings';
+import { saveNotificationSettings, useNotificationSettings, type ReminderRegion } from '@/data/notificationSettings';
 import { useRecommendationChoices } from '@/data/recommendChoices';
-import { clockLabel, NOTIFY_PLATFORM, scheduleFailText, SETTINGS_LOOK_ID, timeOf, todayAt, trackScheduleResult } from '@/data/reminder';
+import { formatScheduledTime } from '@/data/notificationCore';
+import { clockLabel, firstReminderBase, NOTIFY_PLATFORM, scheduleFailText, SETTINGS_LOOK_ID, timeOf, trackScheduleResult } from '@/data/reminder';
 import { LOGIN_ENABLED, logout, useSession } from '@/data/session';
 import { resetUserData } from '@/data/store';
+import { currentPositionRegion, useRegion } from '@/data/weather';
 import { cancelRecommendationNotification, scheduleRecommendationNotification } from '@/data/webNotifications';
-import { colors, fonts, layout } from '@/theme';
+import { colors, fonts, layout, radii } from '@/theme';
 
 // 마이: 내 계정(닉네임), 내 추구미 다시 고르기, 튜토리얼 다시 보기, 로그아웃.
 // 저장한 사진은 저장 탭(11/24)에서 본다.
@@ -98,20 +101,28 @@ export default function MyScreen() {
 
 // 마이 › 코디 알림(11/24 팀 결정 17번, 11/25 친구분 알림 서버와 연결). 코디 탭 결정 창에서 '내일 알려 주세요'를 누르면 켜져 있다.
 // 끄기: 서버 예약을 취소한 뒤에만 끈다(실패하면 켜진 채로 다시 시도 안내).
-// 켜기·시간 바꾸기: 그 시간으로 다시 예약한다(서버가 이전 예약을 바꿔 끼움). 내일 그 시간부터 매일.
+// 켜기·시간 바꾸기: 그 시간으로 다시 예약한다(서버가 이전 예약을 바꿔 끼움). 오늘 아직 안 지난 시간이면 오늘부터 매일(11/30).
+// 알림 받을 지역(11/30 은재 님 "코디 알람에서 알람 받을 위치를 설정할 수 있게"): 그 지역 날씨로 알림 문구를 쓴다.
+// 처음에는 코디 탭 날씨 지역, '바꾸기'로 현재 위치나 시·도 › 시·군·구를 고르면 같은 시간으로 다시 예약한다(코디 탭 지역은 그대로).
 function ReminderCard({ userId }: { userId: string }) {
   const settings = useNotificationSettings(userId);
   const choices = useRecommendationChoices(userId);
+  const weatherRegion = useRegion();
+  const place: ReminderRegion = settings.region !== undefined && Number.isFinite(settings.region.lat) ? settings.region : weatherRegion;
+  const [placeOpen, setPlaceOpen] = useState(false);
   const saved = timeOf(settings);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   // 서버 예약에는 룩 id가 필요하다 — 가장 최근에 고른 룩, 없으면 자리값.
   const latestLook = Object.values(choices).sort((x, y) => y.chosenAt.localeCompare(x.chosenAt))[0]?.lookId ?? SETTINGS_LOOK_ID;
+  const reserved = settings.reservation ? new Date(settings.reservation.scheduledFor) : null;
+  const [openedAt] = useState(() => Date.now());
+  const firstAt = reserved !== null && reserved.getTime() > openedAt ? reserved : null;
 
-  async function schedule(time: string) {
+  async function schedule(time: string, region?: ReminderRegion) {
     setBusy(true);
     setMessage(null);
-    const result = await scheduleRecommendationNotification(userId, latestLook, todayAt(time));
+    const result = await scheduleRecommendationNotification(userId, latestLook, firstReminderBase(time), region);
     trackScheduleResult(result);
     setBusy(false);
     if (!result.ok) setMessage(scheduleFailText(result));
@@ -126,8 +137,25 @@ function ReminderCard({ userId }: { userId: string }) {
       setMessage('알림을 끄지 못했어요. 잠시 뒤 다시 시도해 주세요.');
       return;
     }
-    saveNotificationSettings(userId, { enabled: false, hour: settings.hour, minute: settings.minute });
+    saveNotificationSettings(userId, { enabled: false, hour: settings.hour, minute: settings.minute, ...(settings.region ? { region: settings.region } : {}) });
     track('notification_cancel', { platform: NOTIFY_PLATFORM });
+  }
+
+  async function pickPlace(next: ReminderRegion) {
+    setPlaceOpen(false);
+    await schedule(saved, next);
+  }
+
+  async function locatePlace() {
+    setPlaceOpen(false);
+    setBusy(true);
+    const here = await currentPositionRegion();
+    setBusy(false);
+    if (here === null) {
+      setMessage('현재 위치를 받지 못했어요. 목록에서 지역을 골라 주세요.');
+      return;
+    }
+    await schedule(saved, here);
   }
 
   return (
@@ -135,7 +163,8 @@ function ReminderCard({ userId }: { userId: string }) {
       <View style={styles.rowBetween}>
         <View style={styles.flex}>
           <Text style={styles.sectionTitle}>코디 알림</Text>
-          <Text style={styles.caption}>매일 정한 시간에 코디하러 오라고 알려 드려요</Text>
+          {/* 11/30 알림 문구 시안 A: 알림 받을 지역 날씨 + 그 기온에 입기 좋은 겉옷 종류 */}
+          <Text style={styles.caption}>날씨와 입기 좋은 겉옷을 알려 드려요</Text>
         </View>
         <Switch
           value={settings.enabled}
@@ -152,10 +181,29 @@ function ReminderCard({ userId }: { userId: string }) {
         <>
           <TimeEditor key={saved} saved={saved} busy={busy} onSave={(time) => void schedule(time)} />
           <Text style={styles.caption}>매일 {clockLabel(saved)}에 알려 드릴게요</Text>
+          {/* 첫 알림이 언제인지(11/30): 오늘인지 내일인지 몰라 기다리지 않게. 첫 알림이 지나면 안 보인다. */}
+          {firstAt !== null && <Text style={styles.caption}>첫 알림 {formatScheduledTime(firstAt)}</Text>}
+          <View style={styles.placeRow}>
+            <PinIcon />
+            <View style={styles.flex}>
+              <Text style={styles.placeLabel}>알림 받을 지역</Text>
+              <Text style={styles.placeName} numberOfLines={1}>{place.current === true ? `현재 위치 · ${place.name}` : place.name}</Text>
+            </View>
+            <SmallWhiteButton label="바꾸기" onPress={busy ? undefined : () => setPlaceOpen(true)} />
+          </View>
         </>
       )}
       {busy && <Text style={styles.caption}>잠시만요…</Text>}
       {message !== null && <Text style={styles.error}>{message}</Text>}
+      <RegionSheet
+        visible={placeOpen}
+        title="알림 받을 지역"
+        locateLabel="현재 위치로 받기"
+        current={{ name: place.name, lat: place.lat, lon: place.lon, ...(place.current === true ? { current: true } : {}) }}
+        onPick={(next) => void pickPlace(next)}
+        onLocate={() => void locatePlace()}
+        onClose={() => setPlaceOpen(false)}
+      />
     </GlassView>
   );
 }
@@ -208,7 +256,7 @@ const styles = StyleSheet.create({
   },
   saveTime: {
     height: 40,
-    borderRadius: 10,
+    borderRadius: radii.button,
     backgroundColor: colors.purpleFill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -217,6 +265,29 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: 14,
     color: colors.onPurpleFill,
+  },
+  // 알림 받을 지역 줄(11/30)
+  placeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  placeLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  placeName: {
+    fontFamily: fonts.bold,
+    fontSize: 15,
+    color: colors.text,
   },
   rowBetween: {
     flexDirection: 'row',

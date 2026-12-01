@@ -6,7 +6,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type Vie
 import { GlassView } from '@/components/GlassView';
 import { BackIcon } from '@/components/Icons';
 import { track } from '@/data/events';
-import { colors, fonts, glass, layout } from '@/theme';
+import { colors, fonts, glass, layout, radii } from '@/theme';
 
 // ── 상세 화면 머리: 뒤로 버튼(40×40, 모서리 13) + 제목 18/800 ──
 export function DetailHeader({ title, onBack }: { title: string; onBack: () => void }) {
@@ -169,17 +169,20 @@ export function TextTabs<T extends string>({
   options,
   value,
   onChange,
+  pill = false,
 }: {
   options: readonly T[];
   value: T;
   onChange?: (value: T) => void;
+  /** 11/30 옷장 '동글동글': 고른 것을 연보라 알약으로. */
+  pill?: boolean;
 }) {
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
       style={styles.textTabsScroll}
-      contentContainerStyle={styles.textTabs}>
+      contentContainerStyle={[styles.textTabs, pill && styles.textTabsPill]}>
       {options.map((option) => {
         const selected = option === value;
         return (
@@ -188,8 +191,9 @@ export function TextTabs<T extends string>({
             onPress={onChange ? () => onChange(option) : undefined}
             accessibilityRole="button"
             accessibilityState={{ selected }}
-            hitSlop={8}>
-            <Text style={[styles.textTab, selected ? styles.textTabSelected : styles.textTabIdle]}>{option}</Text>
+            hitSlop={pill ? 4 : 8}
+            style={pill ? [styles.textTabPill, selected && styles.textTabPillOn] : undefined}>
+            <Text style={[styles.textTab, selected ? (pill ? styles.textTabPillText : styles.textTabSelected) : styles.textTabIdle]}>{option}</Text>
           </Pressable>
         );
       })}
@@ -286,7 +290,7 @@ const styles = StyleSheet.create({
   smallWhite: {
     height: 32,
     paddingHorizontal: 14,
-    borderRadius: 9,
+    borderRadius: radii.button,
     backgroundColor: colors.white,
     boxShadow: '0 1px 4px rgba(30,20,50,0.12)',
     alignItems: 'center',
@@ -299,7 +303,7 @@ const styles = StyleSheet.create({
   },
   primary: {
     height: 54,
-    borderRadius: 14,
+    borderRadius: radii.button,
     backgroundColor: colors.purpleFill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -328,6 +332,22 @@ const styles = StyleSheet.create({
   textTabSelected: {
     fontFamily: fonts.bold,
     color: colors.textPurple,
+  },
+  textTabsPill: {
+    gap: 6,
+  },
+  textTabPill: {
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: radii.button,
+    justifyContent: 'center',
+  },
+  textTabPillOn: {
+    backgroundColor: colors.purpleFill,
+  },
+  textTabPillText: {
+    fontFamily: fonts.bold,
+    color: colors.onPurpleFill,
   },
   textTabIdle: {
     fontFamily: fonts.medium,

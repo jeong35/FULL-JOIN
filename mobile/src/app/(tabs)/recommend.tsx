@@ -5,13 +5,15 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image as PlainImage, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from 'react-native';
+import { Image as PlainImage, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { ArtPager, ViewToggle } from '@/components/ArtPager';
 import { GlassView } from '@/components/GlassView';
 import { LookChosenSheet } from '@/components/LookChosenSheet';
 import { MatchBadge, MatchLegend, WeatherIcon } from '@/components/LookParts';
+import { PinIcon, RegionSheet } from '@/components/RegionSheet';
+import { Bone, BONE_ON_CARD, SkeletonPulse } from '@/components/Skeleton';
 import { TabIcon } from '@/components/TabIcon';
 import { useTabScrollBottom } from '@/components/tabBarSpace';
 import { TabScreen } from '@/components/TabScreen';
@@ -30,26 +32,19 @@ import { loadArchive, loadFeed, loadWardrobe, useFeedState } from '@/data/store'
 import type { StyleImage, WardrobeItem } from '@/data/types';
 import { useRecommendation } from '@/data/useRecommendation';
 import { setClosetView, useClosetView, useWardrobePhotos, type ClosetView, type WardrobePhoto } from '@/data/wardrobePhotos';
-import { SIDO_LIST, type Sido } from '@/data/regions';
 import {
-  canLocate,
-  choicesOf,
-  METRO_SIDO,
   hasPickedRegion,
   loadWeather,
   locateCurrentRegion,
-  regionFor,
   setRegion,
-  sidoOfRegion,
   fitsTemp,
   tempDistance,
   tempGap,
   weatherTip,
   type DayWeather,
   type Region,
-  type RegionChoice,
 } from '@/data/weather';
-import { colors, fonts, glass, layout } from '@/theme';
+import { colors, fonts, glass, layout, radii } from '@/theme';
 
 const DAYS = 7;
 // 이만큼만 내려도(손가락으로 밀거나 화면이 움직이면) 날씨를 한 줄로 접는다.
@@ -129,9 +124,6 @@ export default function RecommendScreen() {
   const expandedAt = useRef(0);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const [locating, setLocating] = useState(false);
-  // 지역 고르기에서 지금 보고 있는 단계: null = 도·시 고르기, sido만 = 시·군(또는 구·군) 고르기, group까지 = 구 고르기.
-  const [regionPath, setRegionPath] = useState<{ sido: Sido; group: RegionChoice | null } | null>(null);
-  const [locateFailed, setLocateFailed] = useState(false);
   const view = useRecommendation(selected);
   const { region, weather, day } = view;
 
@@ -155,21 +147,19 @@ export default function RecommendScreen() {
     void locate();
   }, []);
 
+  // 11/30 은재 님 "코디 위치 글자를 굳이 적어야 하나": 위치를 못 받아도 안내 글은 안 띄운다(지역은 오른쪽 위 버튼에 늘 보인다).
   async function locate() {
     setLocating(true);
-    const ok = await locateCurrentRegion();
+    await locateCurrentRegion();
     setLocating(false);
-    setLocateFailed(!ok);
   }
 
   function closeRegion() {
     setRegionOpen(false);
-    setRegionPath(null);
   }
 
   function pickRegion(next: Region) {
     setRegion(next);
-    setLocateFailed(false);
     closeRegion();
   }
 
@@ -286,7 +276,7 @@ export default function RecommendScreen() {
       title="코디"
       headerRight={
         <Pressable onPress={() => setRegionOpen(true)} accessibilityRole="button" accessibilityLabel={`위치 바꾸기, 지금 ${region.name}`}>
-          <GlassView radius={9} style={styles.regionButton}>
+          <GlassView flat radius={radii.button} style={styles.regionButton}>
             <PinIcon />
             <Text style={styles.regionText}>{locating ? '위치 찾는 중' : region.name}</Text>
             <ChevronDown />
@@ -326,9 +316,6 @@ export default function RecommendScreen() {
               );
             })}
           </View>
-          {locateFailed && (
-            <Text style={styles.locateNote}>위치를 받지 못해 {region.name} 날씨를 보여 드려요. 오른쪽 위 지역 버튼으로 고를 수 있어요</Text>
-          )}
           <WeatherCard
             date={selected}
             isToday={selected === today}
@@ -457,89 +444,19 @@ export default function RecommendScreen() {
         </View>
       </ScrollView>
 
-      {/* 11/24: 지역 고르기 — 현재 위치, 또는 시·도를 먼저 고르고 그 안에서 시·군·구를 고른다. */}
-      <Modal visible={regionOpen} transparent animationType="fade" onRequestClose={closeRegion}>
-        <Pressable style={styles.sheetBackdrop} onPress={closeRegion} accessibilityLabel="닫기">
-          <Pressable style={styles.sheet} onPress={() => {}} accessible={false}>
-            {regionPath === null ? (
-              <>
-                <Text style={styles.sheetTitle}>날씨를 볼 지역</Text>
-                <Pressable
-                  onPress={() => {
-                    closeRegion();
-                    void locate();
-                  }}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: region.current === true }}
-                  style={[styles.sheetRow, styles.sheetRowLocate]}>
-                  <PinIcon />
-                  <View style={styles.flex}>
-                    <Text style={[styles.sheetRowText, region.current === true && styles.sheetRowTextCurrent]}>현재 위치로 보기</Text>
-                    {!canLocate() && <Text style={styles.sub}>이 기기에서는 아직 위치를 받을 수 없어요</Text>}
-                  </View>
-                </Pressable>
-                <Text style={styles.sheetLabel}>도·시를 골라 주세요</Text>
-                <View style={styles.sidoGrid}>
-                  {SIDO_LIST.map((sido) => {
-                    const on = sidoOfRegion(region) === sido.name;
-                    return (
-                      <Pressable
-                        key={sido.name}
-                        onPress={() => (sido.list.length === 1 ? pickRegion(regionFor(sido, sido.list[0])) : setRegionPath({ sido, group: null }))}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        style={[styles.sidoChip, on && styles.sidoChipOn]}>
-                        <Text style={[styles.sidoChipText, on && styles.sidoChipTextOn]}>{sido.name}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </>
-            ) : (
-              <>
-                <View style={styles.sheetHead}>
-                  <Pressable
-                    onPress={() => setRegionPath(regionPath.group === null ? null : { sido: regionPath.sido, group: null })}
-                    accessibilityRole="button"
-                    accessibilityLabel="한 단계 돌아가기"
-                    hitSlop={10}
-                    style={styles.sheetBack}>
-                    <ChevronLeft />
-                  </Pressable>
-                  <Text style={styles.sheetHeadTitle}>
-                    {regionPath.sido.name}
-                    {regionPath.group !== null && <Text style={styles.sheetHeadPath}>{`  ›  ${regionPath.group.name}`}</Text>}
-                  </Text>
-                </View>
-                <Text style={styles.sheetLabel}>
-                  {regionPath.group !== null ? '구를 골라 주세요' : METRO_SIDO.has(regionPath.sido.name) ? '구·군을 골라 주세요' : '시·군을 골라 주세요'}
-                </Text>
-                <ScrollView style={styles.sheetList} contentContainerStyle={styles.choiceGrid}>
-                  {(regionPath.group?.children ?? choicesOf(regionPath.sido)).map((choice) => {
-                    const on = choice.region !== undefined
-                      ? choice.region.name === region.name
-                      : (choice.children ?? []).some((child) => child.region?.name === region.name);
-                    return (
-                      <Pressable
-                        key={choice.name}
-                        onPress={() => {
-                          if (choice.region !== undefined) pickRegion(choice.region);
-                          else setRegionPath({ sido: regionPath.sido, group: choice });
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        style={[styles.choiceChip, on && styles.sidoChipOn]}>
-                        <Text style={[styles.sidoChipText, on && styles.sidoChipTextOn]} numberOfLines={1}>{choice.name}</Text>
-                        {choice.children !== undefined && <Text style={styles.choiceMore}>›</Text>}
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {/* 11/24: 지역 고르기 — 현재 위치, 또는 시·도를 먼저 고르고 그 안에서 시·군·구를 고른다(11/30 RegionSheet로 꺼내 코디 알림과 같이 씀). */}
+      <RegionSheet
+        visible={regionOpen}
+        title="날씨를 볼 지역"
+        locateLabel="현재 위치로 보기"
+        current={region}
+        onPick={pickRegion}
+        onLocate={() => {
+          closeRegion();
+          void locate();
+        }}
+        onClose={closeRegion}
+      />
 
       <LookChosenSheet visible={chosenSheet !== null} date={selected} lookId={chosenSheet} onClose={() => setChosenSheet(null)} />
     </TabScreen>
@@ -564,7 +481,7 @@ function CompactWeather({ date, isToday, day, status, onPress }: {
   const label = isToday ? '오늘' : `${weekday(date)} ${dayOfMonth(date)}일`;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="날씨 크게 보기" style={styles.compactWrap}>
-      <GlassView radius={12} style={styles.compact}>
+      <GlassView flat radius={18} style={styles.compact}>
         {day !== undefined ? (
           <>
             <WeatherIcon sky={day.sky} size={30} />
@@ -599,15 +516,34 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
     // 받아 왔는데 이 날만 없으면(중기예보가 아직 안 나온 먼 날) 다시 불러와도 같다.
     if (status === 'ready') {
       return (
-        <GlassView radius={16} style={styles.weather}>
+        <GlassView flat radius={22} style={styles.weather}>
           <Text style={styles.weatherHeading}>{heading}</Text>
           <Text style={styles.weatherEmpty}>이 날 예보는 아직 나오지 않았어요</Text>
           <Text style={styles.sub}>날씨 없이 저장한 사진과 옷장으로만 골랐어요</Text>
         </GlassView>
       );
     }
+    // 11/30 불러오는 중에는 날씨 카드 모양(아이콘 · 기온 · 하늘 · 안내 상자)을 회색으로 먼저 보여 준다.
+    if (loading) {
+      return (
+        <GlassView flat radius={22} style={styles.weather}>
+          <Text style={styles.weatherHeading}>{heading}</Text>
+          <SkeletonPulse style={styles.skeleton} label="날씨를 불러오는 중">
+            <View style={styles.weatherRow}>
+              <Bone width={44} height={44} radius={22} color={BONE_ON_CARD} />
+              <Bone width={84} height={42} radius={12} color={BONE_ON_CARD} />
+              <View style={[styles.flex, styles.skeletonLines]}>
+                <Bone width="55%" height={14} radius={7} color={BONE_ON_CARD} />
+                <Bone width="80%" height={11} radius={6} color={BONE_ON_CARD} />
+              </View>
+            </View>
+            <Bone width="100%" height={62} radius={16} color={BONE_ON_CARD} />
+          </SkeletonPulse>
+        </GlassView>
+      );
+    }
     return (
-      <GlassView radius={16} style={styles.weather}>
+      <GlassView flat radius={22} style={styles.weather}>
         <Text style={styles.weatherHeading}>{heading}</Text>
         <Text style={styles.weatherEmpty}>{loading ? '날씨를 불러오는 중이에요' : '날씨를 불러오지 못했어요'}</Text>
         {!loading && (
@@ -625,7 +561,7 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
   const tip = weatherTip(day);
   const canOpen = day.hourly.length > 0;
   return (
-    <GlassView radius={16} style={styles.weather}>
+    <GlassView flat radius={22} style={styles.weather}>
       <Text style={styles.weatherHeading}>{heading}</Text>
       <Pressable
         onPress={canOpen ? onToggle : undefined}
@@ -795,6 +731,10 @@ function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnch
       };
     }
   }
+  // 11/30 옷장 · 저장 사진을 불러오거나 저장 사진을 옷장과 맞춰 보는 동안은 룩 카드 모양을 회색으로 먼저 보여 준다.
+  const matching = view.wardrobeStatus === 'ready' && view.archiveStatus === 'ready' && view.wardrobe.length > 0 && view.pending > 0;
+  const lookLoading = look === undefined && closet === undefined && feedLook === undefined
+    && (view.wardrobeStatus !== 'ready' || view.archiveStatus !== 'ready' || matching);
   const chosen = look !== undefined && chosenId === look.image.id;
   // 11/27: 어제 입기로 한 룩이 있으면, 오늘 룩의 상의가 어제와 다른지 한 줄로 알려 준다(고른 옷으로 만든 룩은 빼고).
   const shownForNote = look !== undefined ? look.pieces.map((piece) => piece.wardrobeItem) : closet?.items ?? [];
@@ -817,7 +757,7 @@ function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnch
       )}
       {look !== undefined ? (
         <>
-          <GlassView radius={16} style={styles.lookCard}>
+          <GlassView flat radius={22} style={styles.lookCard}>
             <View style={styles.lookHead}>
               <Image source={{ uri: look.image.thumbnail_url }} style={styles.thumb} contentFit="cover" accessibilityLabel="저장한 사진" />
               <View style={styles.flex}>
@@ -855,8 +795,29 @@ function LookSection({ title, view, look, closetLooks, near, anchor, onClearAnch
         </>
       ) : feedLook !== undefined ? (
         <FeedLookCard image={feedLook} emptyCloset={view.wardrobe.length === 0} onAdd={addClothes.onPress} />
+      ) : lookLoading ? (
+        <GlassView flat radius={22} style={styles.lookCard}>
+          <SkeletonPulse style={styles.skeleton} label={matching ? '저장한 사진을 내 옷장과 맞춰 보는 중' : '오늘의 룩을 불러오는 중'}>
+            <View style={styles.lookHead}>
+              <Bone width={40} height={48} radius={8} color={BONE_ON_CARD} />
+              <View style={[styles.flex, styles.skeletonLines]}>
+                <Bone width="42%" height={11} radius={6} color={BONE_ON_CARD} />
+                <Bone width="60%" height={15} radius={7} color={BONE_ON_CARD} />
+              </View>
+              <Bone width={66} height={32} radius={radii.button} color={BONE_ON_CARD} />
+            </View>
+            <View style={styles.skeletonGrid}>
+              <Bone width="58%" height={200} radius={14} color={BONE_ON_CARD} />
+              <View style={[styles.flex, styles.skeletonLines]}>
+                <Bone width="100%" height={96} radius={14} color={BONE_ON_CARD} />
+                <Bone width="100%" height={96} radius={14} color={BONE_ON_CARD} />
+              </View>
+            </View>
+          </SkeletonPulse>
+          {matching && <Text style={styles.sub}>저장한 사진을 내 옷장과 맞춰 보는 중이에요</Text>}
+        </GlassView>
       ) : (
-        <GlassView radius={16} style={styles.emptyCard}>
+        <GlassView flat radius={22} style={styles.emptyCard}>
           <Text style={styles.emptyText}>{empty?.text}</Text>
           {empty?.action !== undefined && (
             <Pressable onPress={empty.action.onPress} accessibilityRole="button" style={styles.retry}>
@@ -909,7 +870,7 @@ function ClosetLookCard({ combo, date, day, wearNote = null, photos, artView, ch
       : gaps.includes('더움') ? '오늘 기온에 딱 맞는 옷이 부족해 가장 가까운 옷으로 골랐어요. 얇은 옷 위주로 시원하게 입어요'
         : null;
   return (
-    <GlassView radius={16} style={styles.lookCard}>
+    <GlassView flat radius={22} style={styles.lookCard}>
       <View style={styles.lookHead}>
         <View style={[styles.thumb, styles.closetThumb]}>
           <TabIcon name="closet" color={colors.textPurple} size={22} />
@@ -958,7 +919,7 @@ function pickFeedLook(feed: readonly StyleImage[], tastes: readonly string[], da
 function FeedLookCard({ image, emptyCloset, onAdd }: { image: StyleImage; emptyCloset: boolean; onAdd: () => void }) {
   const open = () => router.push({ pathname: '/style/[id]', params: { id: image.id } });
   return (
-    <GlassView radius={16} style={styles.lookCard}>
+    <GlassView flat radius={22} style={styles.lookCard}>
       <View style={styles.lookHead}>
         <View style={styles.flex}>
           <Text style={styles.sub} numberOfLines={1}>추구미 사진에서 골랐어요 · {image.style.join('·')}</Text>
@@ -1134,14 +1095,8 @@ function ComboMaker({ wardrobe, day, anchorId, onPick }: {
 
 
 // ── 선 아이콘 ──
-function PinIcon() {
-  return <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={colors.textPurple} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><Path d="M12 21s-6-5.4-6-10.5a6 6 0 0 1 12 0C18 15.6 12 21 12 21z" /><Path d="M14.2 10.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0z" /></Svg>;
-}
 function ChevronDown({ color = colors.textSecondary }: { color?: string }) {
   return <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><Path d="M7 10l5 5 5-5" /></Svg>;
-}
-function ChevronLeft() {
-  return <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={colors.text} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><Path d="M15 6l-6 6 6 6" /></Svg>;
 }
 function ChevronRight({ color = colors.textSecondary }: { color?: string }) {
   return <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><Path d="M9 6l6 6-6 6" /></Svg>;
@@ -1184,7 +1139,6 @@ const styles = StyleSheet.create({
 
   main: { paddingHorizontal: layout.screenPaddingX, paddingTop: 14, gap: 24 },
   top: { gap: 12, paddingBottom: 4 },
-  locateNote: { marginTop: -4, paddingHorizontal: layout.screenPaddingX, fontFamily: fonts.regular, fontSize: 12, color: colors.textSecondary },
   compactWrap: { paddingHorizontal: layout.screenPaddingX, paddingBottom: 4 },
   compact: { height: 48, paddingLeft: 8, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
   compactTemp: { fontFamily: fonts.extraBold, fontSize: 20, letterSpacing: -0.5, color: colors.text },
@@ -1193,7 +1147,6 @@ const styles = StyleSheet.create({
   tempToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   tempToggleText: { flexShrink: 1, fontFamily: fonts.bold, fontSize: 13, color: colors.text },
   tempToggleSub: { fontFamily: fonts.regular, color: colors.textSecondary },
-  sheetRowLocate: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 56 },
   section: { gap: 10 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   h2: { fontFamily: fonts.bold, fontSize: 16, color: colors.text },
@@ -1214,7 +1167,7 @@ const styles = StyleSheet.create({
   hourLabel: { fontFamily: fonts.regular, fontSize: 11, color: colors.textSecondary },
   hourLabelNow: { fontFamily: fonts.bold, color: colors.textPurple },
   hourTemp: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },
-  tip: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, backgroundColor: colors.photoPlaceholder },
+  tip: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.purpleTint },
   tipText: { flex: 1, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, color: colors.text },
   source: { alignSelf: 'flex-end', marginTop: -2, fontFamily: fonts.regular, fontSize: 11, color: colors.textSecondary },
   tipTitle: { fontFamily: fonts.bold, color: colors.textPurple },
@@ -1222,12 +1175,16 @@ const styles = StyleSheet.create({
   retryText: { fontFamily: fonts.bold, fontSize: 13, color: colors.textPurple },
 
   emptyCard: { padding: 16, gap: 10 },
+  // 불러오는 중 자리 표시(11/30)
+  skeleton: { gap: 12 },
+  skeletonLines: { gap: 8 },
+  skeletonGrid: { flexDirection: 'row', gap: 8 },
   emptyText: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: colors.text },
   lookCard: { padding: 14, gap: 12 },
   lookHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   thumb: { width: 40, height: 48, borderRadius: 8, backgroundColor: colors.progressTrack },
   lookTitle: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
-  moreButton: { height: 32, paddingLeft: 10, paddingRight: 8, borderRadius: 9, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  moreButton: { height: 32, paddingLeft: 10, paddingRight: 8, borderRadius: radii.button, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, flexDirection: 'row', alignItems: 'center', gap: 2 },
   moreText: { fontFamily: fonts.bold, fontSize: 13, color: colors.textPurple },
   // 11/27: 반투명 칸 사이 선이 흐릿하게 어긋나 보여서, 칸은 흰색으로 꽉 채우고 사이 선(2px)은 연한 보랏빛 회색으로 또렷하게.
   // 11/27: 흰 칸과 흰 카드 바탕이 맞닿는 바깥쪽은 경계가 사라져 보여서, 바깥에도 안쪽 선과 같은 2px 테두리.
@@ -1251,9 +1208,9 @@ const styles = StyleSheet.create({
   choose: { flex: 1, height: 50, borderRadius: 14, backgroundColor: colors.purpleFill, alignItems: 'center', justifyContent: 'center' },
   chooseDone: { opacity: 0.6 },
   chooseText: { fontFamily: fonts.bold, fontSize: 15, color: colors.onPurpleFill },
-  iconButton: { width: 50, height: 50, borderRadius: 14, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  iconButton: { width: 50, height: 50, borderRadius: radii.button, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, alignItems: 'center', justifyContent: 'center', gap: 1 },
   nextCount: { fontFamily: fonts.bold, fontSize: 10, lineHeight: 12, color: colors.textSecondary },
-  iconButtonSmall: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, alignItems: 'center', justifyContent: 'center' },
+  iconButtonSmall: { width: 36, height: 36, borderRadius: radii.button, backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow, alignItems: 'center', justifyContent: 'center' },
 
   bleed: { marginHorizontal: -layout.screenPaddingX },
   clothesRow: { gap: 8, paddingHorizontal: layout.screenPaddingX },
@@ -1274,27 +1231,7 @@ const styles = StyleSheet.create({
   makerGap: { marginTop: -4, fontFamily: fonts.regular, fontSize: 10, color: colors.danger },
 
 
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(30,20,50,0.3)', justifyContent: 'flex-end' },
   tripEntry: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 16, backgroundColor: glass.background, borderWidth: 1, borderColor: glass.border },
   tripEntryTitle: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },
   tripEntryBeta: { fontFamily: fonts.bold, fontSize: 11, color: colors.tagText },
-  sheet: { maxHeight: '70%', paddingTop: 18, paddingBottom: 30, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: colors.background },
-  sheetTitle: { paddingHorizontal: 20, paddingBottom: 8, fontFamily: fonts.extraBold, fontSize: 17, color: colors.text },
-  sheetList: { paddingHorizontal: 12 },
-  sheetLabel: { marginTop: 14, marginBottom: 8, paddingHorizontal: 20, fontFamily: fonts.bold, fontSize: 13, color: colors.textSecondary },
-  sidoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20 },
-  sidoChip: { width: '22.5%', height: 42, borderRadius: 12, borderWidth: 1, borderColor: glass.border, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' },
-  sidoChipOn: { borderColor: colors.purpleLine, borderWidth: 1.5 },
-  sidoChipText: { fontFamily: fonts.medium, fontSize: 14, color: colors.text },
-  sidoChipTextOn: { fontFamily: fonts.bold, color: colors.textPurple },
-  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingBottom: 8 },
-  sheetBack: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-  sheetHeadTitle: { fontFamily: fonts.extraBold, fontSize: 17, color: colors.text },
-  sheetHeadPath: { fontFamily: fonts.extraBold, fontSize: 17, color: colors.textPurple },
-  choiceGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 8, paddingBottom: 8 },
-  choiceChip: { width: '31.5%', height: 44, paddingHorizontal: 8, borderRadius: 12, borderWidth: 1, borderColor: glass.border, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 },
-  choiceMore: { fontFamily: fonts.bold, fontSize: 14, color: colors.textSecondary },
-  sheetRow: { height: 48, paddingHorizontal: 8, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: colors.line },
-  sheetRowText: { fontFamily: fonts.regular, fontSize: 15, color: colors.text },
-  sheetRowTextCurrent: { fontFamily: fonts.bold, color: colors.textPurple },
 });

@@ -17,6 +17,9 @@ import { colors, fonts, glass, layout } from '@/theme';
 
 const GRID_GAP = 10;
 const GRID_COLUMNS = 3;
+// 11/30 은재 님(액자 색 비교 뒤 A안): 각진 액자 대신 둥근 흰 카드 — 옷장의 흰 둥근 칸과 같은 모양. 다음 화면의 그림 칸(color-fit Tile)도 같이 둥글게.
+const CARD_RADIUS = 16;
+const CARD_IMAGE_RADIUS = 12;
 
 export default function AddItemKindScreen() {
   // edit: 옷 고치기에서 종류를 바꾸러 온 경우(11/25) — 고르면 그 옷 고치기 화면으로 돌아간다.
@@ -126,7 +129,7 @@ function KindCard({ name, width, selected, onPress }: KindCardProps) {
           </View>
         </View>
       ) : (
-        <GlassView radius={0} style={styles.card}>
+        <GlassView flat radius={CARD_RADIUS} style={styles.card}>
           {content}
         </GlassView>
       )}
@@ -177,6 +180,7 @@ const styles = StyleSheet.create({
   },
   cardSelected: {
     padding: 7,
+    borderRadius: CARD_RADIUS,
     borderWidth: 2,
     borderColor: colors.purpleStrong,
     backgroundColor: colors.white,
@@ -184,11 +188,14 @@ const styles = StyleSheet.create({
   },
   cardImage: {
     height: 72,
+    borderRadius: CARD_IMAGE_RADIUS,
     backgroundColor: colors.photoPlaceholder,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // 종류 이름은 가운데(11/30).
   cardName: {
+    textAlign: 'center',
     marginTop: 8,
     marginHorizontal: 2,
     fontFamily: fonts.bold,

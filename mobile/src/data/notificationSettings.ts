@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import type { ScheduledNotification } from './notificationCore';
 
-export type NotificationSettings = { enabled: boolean; hour: number; minute: number; reservation?: ScheduledNotification };
+// region: 알림 받을 지역(11/30 은재 님 "코디 알람에서 알람 받을 위치를 설정할 수 있게"). 마이 › 코디 알림에서 고르고,
+// 안 골랐으면 처음 켤 때의 코디 탭 날씨 지역. 서버 예약에 이 좌표가 들어 있어 알림 문구의 날씨가 된다.
+export type ReminderRegion = { name: string; lat: number; lon: number; current?: boolean };
+export type NotificationSettings = { enabled: boolean; hour: number; minute: number; reservation?: ScheduledNotification; region?: ReminderRegion };
 const defaults: NotificationSettings = { enabled: false, hour: 8, minute: 0 };
 const cache = new Map<string, NotificationSettings>();
 const listeners = new Set<() => void>();
