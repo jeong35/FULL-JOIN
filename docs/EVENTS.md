@@ -11,7 +11,8 @@
 - 세션: 마지막 분석 이벤트 이후 **30분 inactivity** 전까지 같은 `session_id`를 유지한다. 새로고침·탭 닫기·Safari 재접속도 30분 안이면 같은 세션이다.
 - 시간: 클라이언트 `client_ts`와 서버 수신 `received_at`
 - 모든 이벤트 `props`에는 `app_version`, `analytics_version`이 자동으로 붙는다.
-- 현재 기본 `analytics_version`: `2026-11-25-v1`
+- 현재 기본 `analytics_version`: `2026-11-29-beta-v2`
+- 서버 계약은 이벤트당 property를 최대 12개로 제한한다. 클라이언트는 자동 메타데이터 3개(`client_event_id`, `app_version`, `analytics_version`)를 위해 사용자 정의 property를 최대 9개로 제한하며, 초과 이벤트를 조용히 잘라 보내지 않는다.
 - 이벤트 전송 실패가 앱 사용을 막아서는 안 된다.
 
 ### 전송 내구성과 중복 처리
@@ -447,10 +448,19 @@ group by recommendation;
 
 | 이벤트 | 의미 | 주요 props |
 |---|---|---|
-| `recommendation_view` | 추천 탭의 날짜별 추천을 봄 | `date` |
-| `recommendation_item_click` | 추천 룩 상세를 선택함 | `date` |
-| `recommendation_combo_view` | 추천 룩 상세를 봄 | `date` |
-| `recommendation_choice` | 이 룩으로 입기를 확정함 | `date`, `recommendation_type` |
+추천 핵심 퍼널은 `screen_view(screen=recommend) → recommendation_view → recommendation_choice`다. `recommendation_item_click`과 `recommendation_combo_view`는 과거 계약 수신만 유지하며 v2 핵심 퍼널에서는 제외한다.
+
+| 이벤트 | 발생 시점 | 주요 속성 |
+|---|---|---|
+| `recommendation_view` | 실제 추천 카드가 표시됨. 동일 visit·추천·position 재렌더링은 한 번만 기록 | `visit_id`, `recommendation_id`, `recommendation_type`, `date`, `entry_source`, `weather_used`, `anchor_used`, `position` |
+| `recommendation_empty` | 데이터 로딩은 성공했지만 추천 후보가 없음 | `visit_id`, `date`, `reason`, `entry_source` |
+| `recommendation_failed` | 추천에 필요한 데이터 로딩 실패 | `visit_id`, `date`, `reason`, `entry_source` |
+| `recommendation_next` | 다른 조합 탐색 | `visit_id`, `date`, `from_recommendation_id`, `to_recommendation_id`, `next_count` |
+| `recommendation_anchor_select` | 특정 옷 기반 조합 선택/해제 | `visit_id`, `date`, `selected`, `slot` |
+| `recommendation_date_change` | 추천 날짜 변경 | `visit_id`, `from_date`, `to_date` |
+| `recommendation_choice` | 실제 노출 추천을 “이 룩으로 입기”로 확정 | `visit_id`, `recommendation_id`, `recommendation_type`, `date`, `position`, `next_count`, `weather_used`, `anchor_used` |
+
+`recommendation_id`는 실제 추천 원본과 날짜·유형을 결정적으로 해시한 분석용 ID다. 원본 사용자 옷 ID를 이벤트에 보내지 않는다. 저장 사진 기반=`saved_photo`, 옷장 기반=`closet`, 특정 옷 기반=`anchor`, 피드 대체=`feed_fallback`으로 구분한다.
 | `notification_prompt_view` | 다음 날 알림 제안 노출 | `platform` |
 | `notification_consent` / `notification_decline` | 제안 동의/거절 | `platform` |
 | `notification_permission` | 브라우저 권한 결과 | `result`, `platform` |
@@ -514,4 +524,8 @@ order by 1;
 
 ## Action-oriented Chatbot 이벤트
 
-`chat_message_sent`, `chat_intent_classified`, `chat_response_received`, `chat_result_impression`, `chat_action_impression`, `chat_action_clicked`, `chat_action_navigation_success`, `chat_action_completed`, `chat_action_failed`, `chat_action_abandoned`, `chat_reminder_accepted`, `chat_reminder_scheduled`, `chat_reminder_opened`를 사용한다. `action_id`, `request_id`, `intent`, `action_type`, `source_screen`, `target_screen`, `result_count`, `latency_ms`, `success`, `failure_reason`만 필요한 범위에서 보낸다. 원본 질문·전체 답변·사진·인증 정보·Push subscription은 보내지 않는다. 화면 이동과 목표 행동 완료는 별개 이벤트다.
+`chat_entry`, `chat_message_sent`, `chat_intent_classified`, `chat_response_received`, `chat_result_impression`, `chat_action_impression`, `chat_action_clicked`, `chat_action_navigation_success`, `chat_action_completed`, `chat_action_failed`, `chat_action_abandoned`, `chat_reminder_accepted`, `chat_reminder_scheduled`, `chat_reminder_opened`를 사용한다. 진입은 `entry_source=chat_button|chat_hint|comparison|direct`, 질문·응답은 `request_id`, Action 생명주기는 서버 발급 `action_id`로 연결한다. 복합 의도는 `intent_primary`, `intent_secondary`, `intent_count`의 제한된 형식으로 기록하고 `action_required`와 실제 `has_actions`를 구분한다. 원본 질문·전체 답변·사진·인증 정보·Push subscription은 보내지 않는다. `chat_send`·`chat_response_done`은 과거 호환용으로 계속 수신하지만 v2 분석에서 새 이벤트와 합산하지 않는다. 화면 이동 성공은 클릭 직후가 아니라 실제 목적지 화면 진입 시 기록하며, 외부 링크는 브라우저 열기 성공을 기준으로 한다.
+
+## 사용자 분석 분류
+
+`analytics_user_cohorts`는 Auth UUID별 `participant | team | synthetic | unclassified`를 service-role 전용으로 관리한다. 신규 자동 가입만 근거가 명확하므로 `participant`가 기본이고, 기존 계정은 행이 없으면 `unclassified`다. 일반 클라이언트에는 조회·수정 권한이 없다. 운영자는 `npm run analytics:set-cohort -- <auth-uuid> <cohort>`를 서버 환경에서 실행한다.

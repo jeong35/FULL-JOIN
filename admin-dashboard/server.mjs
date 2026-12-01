@@ -84,9 +84,11 @@ function journeyOptions(url) {
   const depth = Number(url.searchParams.get("depth") ?? "5");
   const minimumCount = Number(url.searchParams.get("minimum_count") ?? "1");
   const platform = url.searchParams.get("platform");
+  const userCohort = url.searchParams.get("user_cohort") ?? "participant";
   const start = url.searchParams.get("start");
   const cleanFilter = (value) => value === null || value === "" ? null : value.slice(0, 80);
   if (!["user", "session"].includes(unit) || !["all", "new", "returning"].includes(cohort) ||
+      !["all", "participant", "team", "synthetic", "unclassified"].includes(userCohort) ||
       !Number.isInteger(depth) || depth < 1 || depth > 8 ||
       !Number.isInteger(minimumCount) || minimumCount < 1 || minimumCount > 50 ||
       (platform !== null && !["", "web", "ios", "android"].includes(platform))) return null;
@@ -100,6 +102,7 @@ function journeyOptions(url) {
     platform: cleanFilter(platform),
     appVersion: cleanFilter(url.searchParams.get("app_version")),
     analyticsVersion: cleanFilter(url.searchParams.get("analytics_version")),
+    userCohort,
   };
 }
 
@@ -117,7 +120,7 @@ function validRange(url) {
 async function dashboardRows(range) {
   if (DATA_SOURCE === "fixture") {
     const fixture = JSON.parse(readFileSync(environment.fixturePath, "utf8"));
-    return [fixture.events ?? [], fixture.wardrobe ?? [], fixture.llmOperations ?? []];
+    return [fixture.events ?? [], fixture.wardrobe ?? [], fixture.llmOperations ?? [], fixture.cohorts ?? []];
   }
   return Promise.all([
     paged(
@@ -132,11 +135,17 @@ async function dashboardRows(range) {
       "feature,response_mode,llm_called,model,prompt_version,release_git_sha,status,error_type,input_tokens,cached_input_tokens,output_tokens,estimated_cost_usd,latency_ms,fallback_used,fallback_reason,created_at",
       (query) => query.gte("created_at", range.from).lt("created_at", range.to).order("created_at", { ascending: true }),
     ),
+    paged("analytics_user_cohorts", "user_id,cohort"),
   ]);
 }
 
 async function dashboardPayload(range, options) {
-  const [events, wardrobe, llmOperations] = await dashboardRows(range);
+  const [rawEvents, rawWardrobe, llmOperations, cohorts] = await dashboardRows(range);
+  const cohortByUser = new Map(cohorts.map((row) => [row.user_id, row.cohort]));
+  const events = rawEvents.map((row) => ({ ...row, user_cohort: row.user_id === null ? "unclassified" : cohortByUser.get(row.user_id) ?? "unclassified" }));
+  const wardrobe = rawWardrobe.map((row) => ({ ...row, user_cohort: cohortByUser.get(row.user_id) ?? "unclassified" }));
+  const cohortEvents = options.userCohort === "all" ? events : events.filter((row) => row.user_cohort === options.userCohort);
+  const cohortWardrobe = options.userCohort === "all" ? wardrobe : wardrobe.filter((row) => row.user_cohort === options.userCohort);
   const llmops = summarizeLlmOps(llmOperations.map((row) => ({
     ...row,
     estimated_cost_usd: row.estimated_cost_usd === null ? null : Number(row.estimated_cost_usd),
@@ -144,8 +153,8 @@ async function dashboardPayload(range, options) {
   return {
     generated_at: new Date().toISOString(),
     data_source: environment.dataSource,
-    product: summarizeProductAnalytics(events, wardrobe, range),
-    journeys: analyzeJourneys(events, wardrobe, range, options),
+    product: summarizeProductAnalytics(cohortEvents, cohortWardrobe, range),
+    journeys: analyzeJourneys(events, cohortWardrobe, range, options),
     historical_recovery: HISTORICAL_RECOVERY,
     llmops,
     alerts: evaluateLlmOpsAlerts(llmops, llmOpsAlertThresholdsFromEnvironment(process.env)),

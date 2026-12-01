@@ -59,6 +59,8 @@ jobs:
         run: npx supabase start
       - name: Rebuild migrations and synthetic seed
         run: npx supabase db reset --local
+      - name: Verify applied event CHECK contract
+        run: npm run test:event-db-contract:local
       - name: Run DB and Edge Function integration flows
         run: npm run test:integration:local
       - name: Run Private Beta authentication integration

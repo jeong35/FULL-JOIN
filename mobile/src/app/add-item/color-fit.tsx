@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Rect } from 'react-native-svg';
@@ -27,7 +27,7 @@ import {
   type VisualFit,
 } from '@/data/catalog';
 import { errorMessage, needsWardrobeUpdate, WARDROBE_UPDATE_MESSAGE, type NewWardrobeItem } from '@/data/api';
-import { completeChatAction } from '@/data/chatActionTracking';
+import { completeChatAction, markChatActionNavigation } from '@/data/chatActionTracking';
 import { track } from '@/data/events';
 import { addWardrobeItem, replaceWardrobeItem, useWardrobe } from '@/data/store';
 import type { WardrobeItem } from '@/data/types';
@@ -68,6 +68,9 @@ export default function AddItemColorFitScreen() {
   // color·fit·from: 쇼핑몰에서 산 옷(from=purchase)이나 저장한 사진 속 옷(from=photo)을 넣을 때 미리 채우는 값(11/24 팀 결정 15·16번).
   // edit: 옷 자세히의 '고치기'(11/25) — 그 옷의 지금 값으로 채워 열고, 저장하면 그 옷을 고친다.
   const params = useLocalSearchParams<{ slot?: string; kind?: string; color?: string; fit?: string; from?: string; edit?: string; action_id?: string; chat_action_type?: string }>();
+  useEffect(() => {
+    markChatActionNavigation(params.action_id, params.chat_action_type, 'wardrobe_add_color_fit');
+  }, [params.action_id, params.chat_action_type]);
   const wardrobeList = useWardrobe();
   const editing = typeof params.edit === 'string' ? wardrobeList.find((item) => item.id === params.edit) : undefined;
   const slot = isSlot(params.slot) ? params.slot : null;

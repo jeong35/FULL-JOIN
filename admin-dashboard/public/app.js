@@ -46,6 +46,7 @@ function renderOverview(data) {
     card("신규 / 재방문", `${count(overview.new_users)} / ${count(overview.returning_users)}`, "최초 관측 시각 기준"),
     card("옷장 등록 사용자", `${count(overview.wardrobe_users)}명`, "wardrobe_add_done"),
     card("사진 저장 사용자", `${count(overview.photo_save_users)}명`, "photo_save_done"),
+    card("자동 가입 / 기존 로그인", `${count(data.product.accounts.auto_signup_users)} / ${count(data.product.accounts.existing_login_users)}명`, `자동 가입 온보딩 ${count(data.product.accounts.auto_signup_onboarded_users)}명 (${pct(data.product.accounts.auto_signup_onboarding_rate_pct)})`),
   ].join("");
   $("#activation").innerHTML = `<div class="dual-metrics"><div><span>Core Value</span><strong>${pct(overview.core_value_rate_pct)}</strong><small>${count(overview.core_value_users)}명 · result_view</small></div><div><span>Activation</span><strong>${pct(overview.activation_rate_pct)}</strong><small>${count(overview.activation_users)}명 · 5벌+저장+결과</small></div></div>`;
   const maxDau = Math.max(1, ...data.journeys.daily_active_users.map((entry) => entry.users));
@@ -124,7 +125,8 @@ function renderFunnels(funnels) {
   const funnel = funnels.find((item) => item.key === select.value) ?? funnels[0];
   if (!funnel) { $("#sequential-funnel").innerHTML = empty(); return; }
   const max = Math.max(1, ...funnel.stages.map((stage) => stage.users));
-  $("#sequential-funnel").innerHTML = funnel.stages.map((stage, index) => `<div class="funnel-stage"><div class="stage-meta"><span>${index + 1}. ${escape(stage.label)}</span><strong>${count(stage.users)}명</strong></div><div class="stage-bar"><i style="width:${(stage.users / max) * 100}%"></i></div><div class="stage-rates"><span>이전 대비 ${pct(stage.conversion_from_previous_pct)}</span><span>누적 ${pct(stage.cumulative_conversion_pct)}</span><span>미도달 ${count(stage.not_reached_from_previous)}명</span><span>중앙 ${duration(stage.median_elapsed_ms)}</span></div></div>`).join("");
+  const unit = funnel.key === "chat" ? "건" : funnel.key === "recommendation" ? "회" : "명";
+  $("#sequential-funnel").innerHTML = funnel.stages.map((stage, index) => `<div class="funnel-stage"><div class="stage-meta"><span>${index + 1}. ${escape(stage.label)}</span><strong>${count(stage.users)}${unit}</strong></div><div class="stage-bar"><i style="width:${(stage.users / max) * 100}%"></i></div><div class="stage-rates"><span>이전 대비 ${pct(stage.conversion_from_previous_pct)}</span><span>누적 ${pct(stage.cumulative_conversion_pct)}</span><span>미도달 ${count(stage.not_reached_from_previous)}${unit}</span><span>중앙 ${duration(stage.median_elapsed_ms)}</span></div></div>`).join("");
 }
 
 function renderActions(actions) {
@@ -137,11 +139,25 @@ function renderActions(actions) {
 function renderChatActionMetrics(metrics) {
   $("#chat-action-metrics").innerHTML = [
     card("챗봇 응답 성공률", pct(metrics.response_success_rate_pct), `${count(metrics.responses)} / ${count(metrics.questions)}건`),
-    card("Action 제안률", pct(metrics.action_offer_rate_pct), `${count(metrics.action_impressions)}회 노출`),
+    card("전체 응답 Action 제공률", pct(metrics.action_offer_rate_pct), `${count(metrics.responses_with_actions)} / ${count(metrics.responses)} 응답`),
+    card("필요 요청 Action 제공률", pct(metrics.required_action_offer_rate_pct), `${count(metrics.action_required_with_actions)} / ${count(metrics.action_required_responses)} 응답`),
     card("CTA 클릭률", pct(metrics.action_click_rate_pct), `${count(metrics.action_clicks)}회 클릭`),
     card("화면 이동 성공률", pct(metrics.navigation_success_rate_pct), `${count(metrics.navigation_successes)}회 성공`),
     card("목표 행동 완료율", pct(metrics.completion_rate_pct), `${count(metrics.completions)}회 완료 · 실패 ${count(metrics.failures)}회`),
   ].join("");
+  $("#chat-action-breakdown").innerHTML = `<article class="panel section"><h3>Intent별 요청</h3>${table(["Intent", "요청"], metrics.by_intent.map((row) => [row.key, count(row.count)]))}</article><article class="panel section"><h3>Action별 전환</h3>${table(["Action", "노출", "클릭", "이동", "완료"], metrics.by_action.map((row) => [row.key, count(row.impressions), `${count(row.clicks)} (${pct(row.click_rate_pct)})`, count(row.navigations), `${count(row.completions)} (${pct(row.completion_rate_pct)})`]))}</article>`;
+}
+
+function renderRecommendationMetrics(metrics) {
+  $("#recommendation-metrics").innerHTML = [
+    card("추천 결과 제공률", pct(metrics.result_rate_pct), `${count(metrics.exposure_visits)} / ${count(metrics.screen_entries)}회`),
+    card("추천 수용률", pct(metrics.acceptance_rate_pct), `${count(metrics.choice_visits)} / ${count(metrics.exposure_visits)}회`),
+    card("첫 추천 확정률", pct(metrics.first_recommendation_acceptance_rate_pct), `${count(metrics.first_recommendation_choices)} / ${count(metrics.first_recommendation_denominator)}회`),
+    card("다른 조합 탐색률", pct(metrics.explored_next_rate_pct), `${count(metrics.explored_next_visits)}회`),
+    card("후보 없음 비율", pct(metrics.empty_rate_pct), `${count(metrics.empty_visits)}회 · 오류 ${count(metrics.failed_visits)}회`),
+    card("노출→확정 시간", duration(metrics.median_exposure_to_choice_ms), `평균 ${duration(metrics.average_exposure_to_choice_ms)}`),
+  ].join("");
+  $("#recommendation-types").innerHTML = table(["추천 유형", "노출 visit", "확정 visit", "확정률"], metrics.by_type.map((row) => [row.type, count(row.exposure_visits), count(row.choice_visits), pct(row.acceptance_rate_pct)]));
 }
 
 function renderRetention(retention) {
@@ -184,13 +200,13 @@ function renderAlerts(alerts) { $("#llm-alerts").innerHTML = alerts.length === 0
 function render(data) {
   payload = data; syncSelect("#app-version", data.journeys.filters.app_versions, "전체"); syncSelect("#analytics-version", data.journeys.filters.analytics_versions, "전체");
   const start = $("#journey-start"); const currentStart = start.value; start.innerHTML = `<option value="__session_start__">세션 첫 행동</option>${data.journeys.filters.available_start_keys.map((key) => `<option value="${escape(key)}">${escape(key)}</option>`).join("")}`; if ([...start.options].some((option) => option.value === currentStart)) start.value = currentStart;
-  renderOverview(data); renderSankey(data.journeys.journey); renderFunnels(data.journeys.sequential_funnels); renderChatActionMetrics(data.journeys.chat_action_metrics); renderActions(data.journeys.actions); renderRetention(data.journeys.retention); renderNotifications(data.journeys.notification_metrics); renderRecovery(data.historical_recovery); renderLlmOps(data.llmops); renderAlerts(data.alerts ?? []);
+  renderOverview(data); renderSankey(data.journeys.journey); renderFunnels(data.journeys.sequential_funnels); renderRecommendationMetrics(data.journeys.recommendation_metrics); renderChatActionMetrics(data.journeys.chat_action_metrics); renderActions(data.journeys.actions); renderRetention(data.journeys.retention); renderNotifications(data.journeys.notification_metrics); renderRecovery(data.historical_recovery); renderLlmOps(data.llmops); renderAlerts(data.alerts ?? []);
 }
 
 async function refresh() {
   const button = $("#refresh"); const notice = $("#notice"); button.disabled = true; notice.className = "notice"; notice.textContent = "Supabase에서 시간순 경로를 집계하고 있습니다.";
   try {
-    const query = new URLSearchParams({ from: toIso($("#from").value), to: toIso($("#to").value), cohort: $("#cohort").value, platform: $("#platform").value, app_version: $("#app-version").value, analytics_version: $("#analytics-version").value, include_tests: String($("#include-tests").checked), start: $("#journey-start").value, unit: $("#journey-unit").value, depth: $("#journey-depth").value, minimum_count: $("#minimum-count").value });
+    const query = new URLSearchParams({ from: toIso($("#from").value), to: toIso($("#to").value), cohort: $("#cohort").value, user_cohort: $("#user-cohort").value, platform: $("#platform").value, app_version: $("#app-version").value, analytics_version: $("#analytics-version").value, include_tests: String($("#include-tests").checked), start: $("#journey-start").value, unit: $("#journey-unit").value, depth: $("#journey-depth").value, minimum_count: $("#minimum-count").value });
     const token = $("#admin-token").value.trim(); const response = await fetch(`/api/dashboard?${query}`, { headers: token === "" ? {} : { authorization: `Bearer ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "지표 조회 실패"); render(data);
     notice.textContent = `${data.data_source} · KST · 이벤트 ${count(data.journeys.selected_event_count)}건 · 테스트 ${count(data.journeys.excluded_test_event_count)}건 제외 · ${new Date(data.generated_at).toLocaleString("ko-KR")}`;
   } catch (error) { notice.className = "notice error"; notice.textContent = error instanceof Error ? error.message : "지표 조회 실패"; } finally { button.disabled = false; }

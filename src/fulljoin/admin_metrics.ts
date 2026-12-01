@@ -1,15 +1,8 @@
-export type AnalyticsEventRow = {
-  received_at: string;
-  client_ts: string | null;
-  device_id: string;
-  session_id: string;
-  platform: string | null;
-  user_id: string | null;
-  name: string;
-  props: Record<string, unknown>;
-};
+import { normalizeAnalyticsEvents, type AnalyticsEventRow, type UserCohort } from "./analytics_normalization.ts";
 
-export type WardrobeCountRow = { user_id: string };
+export type { AnalyticsEventRow, UserCohort } from "./analytics_normalization.ts";
+
+export type WardrobeCountRow = { user_id: string; user_cohort?: UserCohort };
 
 export type LlmMetricRow = {
   feature: string;
@@ -36,7 +29,8 @@ const KST_OFFSET_MS = 9 * 60 * 60 * 1_000;
 const TEST_USER_PATTERN = /^(?:eval|test|smoke)-/u;
 
 function timestamp(event: AnalyticsEventRow): number {
-  return Date.parse(event.client_ts ?? event.received_at);
+  const normalized = event as AnalyticsEventRow & { effective_at?: number };
+  return normalized.effective_at ?? Date.parse(event.client_ts ?? event.received_at);
 }
 
 function inRange(value: string | number, range: MetricsRange): boolean {
@@ -153,9 +147,9 @@ export function summarizeProductAnalytics(
   wardrobeRows: readonly WardrobeCountRow[],
   range: MetricsRange,
 ) {
-  const eligibleEvents = allEvents.filter((event) => !isTestEvent(event));
+  const eligibleEvents = normalizeAnalyticsEvents(allEvents).filter((event) => !isTestEvent(event));
   const events = eligibleEvents.filter((event) => inRange(timestamp(event), range));
-  const excludedEvents = allEvents.filter(isTestEvent).filter((event) => inRange(timestamp(event), range)).length;
+  const excludedEvents = normalizeAnalyticsEvents(allEvents).filter(isTestEvent).filter((event) => inRange(timestamp(event), range)).length;
   const activeUsers = uniqueUsers(events);
   const firstLoginByUser = new Map<string, number>();
   for (const event of eligibleEvents.filter((candidate) => candidate.name === "login_success" && candidate.user_id !== null)) {
@@ -172,6 +166,11 @@ export function summarizeProductAnalytics(
   const resultUsers = eventUsers(events, ["result_view"]);
   const shopUsers = eventUsers(events, ["shop_link_click"]);
   const chatUsers = eventUsers(events, ["chat_send"]);
+  const loginEvents = events.filter((event) => event.name === "login_success" && event.user_id !== null);
+  const autoSignupUsers = new Set(loginEvents.filter((event) => event.props.account_created === true).map((event) => event.user_id!));
+  const existingLoginUsers = new Set(loginEvents.filter((event) => event.props.account_created === false).map((event) => event.user_id!));
+  const autoSignupOnboarded = [...autoSignupUsers].filter((userId) => events.some((event) =>
+    event.user_id === userId && ["taste_done", "taste_later"].includes(event.name))).length;
 
   const screenDurations = new Map<string, number[]>();
   for (const event of events.filter((candidate) => candidate.name === "screen_leave")) {
@@ -223,6 +222,12 @@ export function summarizeProductAnalytics(
       chat_messages: eventCount(events, "chat_send"),
       chatbot_user_rate_pct: percent(chatUsers.size, activeUsers.size),
     },
+    accounts: {
+      auto_signup_users: autoSignupUsers.size,
+      existing_login_users: existingLoginUsers.size,
+      auto_signup_onboarded_users: autoSignupOnboarded,
+      auto_signup_onboarding_rate_pct: percent(autoSignupOnboarded, autoSignupUsers.size),
+    },
     screen_duration: [...screenDurations].map(([screen, values]) => ({
       screen,
       samples: values.length,
@@ -237,11 +242,6 @@ export function summarizeProductAnalytics(
       user_rate_pct: percent(eventUsers(events, [name]).size, activeUsers.size),
     })),
     unavailable: [
-      {
-        metric: "추천 탭 이용률 및 특정 아이템 기반 추천 전환",
-        reason: "현재 EVENTS.md에 추천 탭/추천 노출·클릭 이벤트가 정의되어 있지 않음",
-        required_events: ["recommendation_view", "recommendation_item_impression", "recommendation_item_click"],
-      },
       {
         metric: "사진 기반 옷장 등록 전환율",
         reason: "사진 등록 서버 흐름과 전용 이벤트가 아직 연결되지 않음",
