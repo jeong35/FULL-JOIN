@@ -45,7 +45,9 @@ npm run dashboard:production
 - **Historical Recovery:** 2026-11-12~18의 `persisted_action` 복원 집계. 정상 이벤트와 합치지 않는다.
 - **LLMOps:** 기존 비용·지연·오류·fallback·grounded·release 집계를 유지한다.
 
-공통 필터는 KST 날짜, 신규/재방문 코호트, 사용자 유형, 플랫폼, 앱 버전, analytics version, 테스트 사용자 포함 여부다. 기본 사용자 유형은 `participant`이며 `team`, `synthetic`, `unclassified`, 전체를 명시적으로 선택할 수 있다. Journey에는 시작 이벤트·깊이·집계 단위·희귀 경로 최소 빈도가 추가된다.
+공통 필터는 KST 날짜, 신규/재방문 코호트, 사용자 유형, 플랫폼, 앱 버전, analytics version, 테스트 사용자 포함 여부다. Overview/Product와 Journey는 같은 이벤트 필터를 적용한다. 기본 사용자 유형은 `participant`이며 `team`, `synthetic`, `unclassified`, 전체를 명시적으로 선택할 수 있다. Journey에는 시작 이벤트·깊이·집계 단위·희귀 경로 최소 빈도가 추가된다.
+
+`wardrobe_items`처럼 앱·analytics 버전을 보관하지 않는 현재 상태 snapshot은 버전 자체를 필터링하지 않는다. 대신 선택한 이벤트 필터에 포함된 활성/신규 사용자 집합에 현재 snapshot을 조인하고, 화면에 snapshot 범위임을 표시한다. 신규/재방문 판정은 선택 기간 밖의 과거 이벤트를 사용하되 표시되는 활동·퍼널·계정 이벤트는 선택한 플랫폼·앱 버전·analytics version을 만족해야 한다.
 
 Sankey 선 두께는 선택한 집계 단위의 고유 수다. 반복 진입은 별도 depth 노드로 유지하고 후속 행동이 없으면 `후속 행동 없음` 노드를 만든다. 노드/선을 hover하면 전환 수·비율·평균/중앙 경과 시간을, 클릭하면 이전·다음 행동 분포, 시간대, 오류, allowlist property와 `user-xxxxxxxx` 형태의 안정적인 가명 타임라인을 표시한다. 원본 user_id는 브라우저에 보내지 않는다.
 
@@ -78,7 +80,9 @@ Sankey 선 두께는 선택한 집계 단위의 고유 수다. 반복 진입은 
 
 전환율은 `다음 단계 사용자 / 이전 단계 사용자`, 이탈률은 `1 - 전환율`이다. Overview의 존재 여부 기반 퍼널과 Funnel Analysis의 실제 시간순 퍼널은 별도로 표시한다. 존재 여부 퍼널은 순서를 주장하지 않으며, 시간순 퍼널은 각 사용자에서 이전 단계 뒤 최초 관측된 이벤트만 인정한다.
 
-추천 알림 지표는 `notification_schedule_done.props.scheduled_for`가 조회 종료 시각과 현재 시각보다 앞선 사용자만 재방문 분모에 포함한다. 알림 클릭은 전달의 일부 증거지만, 클릭하지 않은 알림의 실제 전달 여부는 Web Push API에서 확인할 수 없으므로 전달률은 제공하지 않는다. 동의/거절 코호트 재방문은 결정 다음 KST 날짜의 `app_open`으로 계산한다.
+추천 알림 예약 성공률은 `notification_schedule_done 건수 / (notification_schedule_done + notification_schedule_failed 건수)`다. 고유 이용자는 성공 건수와 별도로 distinct user_id로 표시한다. 최초 동의 전환은 `notification_consent` 뒤 처음 관측된 `schedule_reason=initial` 예약 시도/성공만 연결하고, 시간·지역 변경 및 교체는 신규 동의로 세지 않는다. 값이 없는 과거 예약은 `legacy_unknown`으로 분리한다.
+
+조회 기간 이전 동의 뒤 기간 안 재예약은 운영 예약 시도에는 포함하지만 기간 내 신규 동의 분자·분모에는 포함하지 않는다. 재방문 분모는 전체 이력에서 사용자별 마지막 예약 상태를 확인하여, 마지막 상태가 취소가 아니고 `notification_schedule_done.props.scheduled_for`가 조회 종료 시각과 현재 시각보다 앞서며 그 예약 자체가 선택 필터에 포함된 사용자만 사용한다. 교체된 이전 예약과 취소된 예약은 성숙 분모에서 제외한다. 알림 클릭은 전달의 일부 증거지만, 클릭하지 않은 알림의 실제 전달 여부는 Web Push API에서 확인할 수 없으므로 전달률은 제공하지 않는다. 동의/거절 코호트 재방문은 결정 다음 KST 날짜의 `app_open`으로 계산한다.
 
 ## LLMOps
 

@@ -170,12 +170,17 @@ function renderNotifications(metrics) {
     card("추천 선택", `${count(metrics.choice_users)}명`, `알림 제안 ${count(metrics.prompt_users)}명`),
     card("알림 동의율", pct(metrics.consent_rate_pct), `${count(metrics.consent_users)}명 동의`),
     card("권한 허용률", pct(metrics.permission_granted_rate_pct), `${count(metrics.permission_granted_users)}명 허용`),
-    card("예약 성공률", pct(metrics.schedule_success_rate_pct), `${count(metrics.schedule_success_users)}명 예약`),
+    card("예약 성공률", pct(metrics.schedule_success_rate_pct), `${count(metrics.schedule_success_count)} / ${count(metrics.schedule_attempt_count)}회 · ${count(metrics.schedule_success_users)}명`),
+    card("최초 동의→예약 성공", pct(metrics.initial_schedule_success_rate_pct), `${count(metrics.initial_schedule_success_users)} / ${count(metrics.consent_users)}명`),
     card("알림 진입 재방문", pct(metrics.notification_revisit_rate_pct), `${count(metrics.notification_open_users)} / ${count(metrics.matured_schedule_users)}명`),
     card("진입 후 재선택", pct(metrics.reselect_rate_pct), `${count(metrics.reselect_users)}명`),
     card("동의 코호트 재방문", pct(metrics.consent_cohort_revisit.rate_pct), `${count(metrics.consent_cohort_revisit.returned_users)} / ${count(metrics.consent_cohort_revisit.eligible_users)}명`),
     card("거절 코호트 재방문", pct(metrics.decline_cohort_revisit.rate_pct), `${count(metrics.decline_cohort_revisit.returned_users)} / ${count(metrics.decline_cohort_revisit.eligible_users)}명`),
   ].join("");
+  $("#notification-reasons").innerHTML = table(
+    ["예약 사유", "시도", "성공", "고유 사용자", "성공률"],
+    metrics.schedule_reason_breakdown.map((row) => [row.reason, count(row.attempts), count(row.successes), count(row.users), pct(row.success_rate_pct)]),
+  );
   $("#notification-note").textContent = metrics.delivery_note;
 }
 

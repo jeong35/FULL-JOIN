@@ -54,6 +54,34 @@ describe("admin product metrics", () => {
     assert.equal(result.wardrobe.new_user_five_item_rate_pct, null);
     assert.equal(result.tutorial.completion_rate_pct, null);
   });
+
+  it("applies app and analytics version filters consistently while keeping current wardrobe a scoped snapshot", () => {
+    const events = [
+      event("user-v1", "login_success", 2, { app_version: "1.0.0", analytics_version: "v1" }),
+      event("user-v1", "wardrobe_add_done", 2, { app_version: "1.0.0", analytics_version: "v1" }),
+      event("user-v2", "login_success", 3, { app_version: "1.1.0", analytics_version: "v2" }),
+      event("user-v2", "wardrobe_add_done", 3, { app_version: "1.1.0", analytics_version: "v2" }),
+      event("user-v2", "photo_save_done", 3, { app_version: "1.1.0", analytics_version: "v2" }),
+    ];
+    const wardrobe = [
+      { user_id: "user-v1" },
+      { user_id: "user-v2" }, { user_id: "user-v2" },
+    ];
+    const result = summarizeProductAnalytics(events, wardrobe, range, {
+      includeTests: false,
+      platform: "web",
+      appVersion: "1.1.0",
+      analyticsVersion: "v2",
+      cohort: "all",
+    });
+
+    assert.equal(result.active_users, 1);
+    assert.equal(result.new_users, 1);
+    assert.equal(result.activity.photo_saves, 1);
+    assert.equal(result.wardrobe.average_items_per_active_user, 2);
+    assert.match(result.snapshot_scope, /snapshot/);
+    assert.deepEqual(result.funnel.map((step) => step.users), [1, 0, 0, 0, 0, 0]);
+  });
 });
 
 function llm(overrides: Partial<LlmMetricRow>): LlmMetricRow {

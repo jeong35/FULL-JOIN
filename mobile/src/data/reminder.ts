@@ -12,6 +12,7 @@ import type { NotificationSettings } from './notificationSettings';
 export const NOTIFY_PLATFORM = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 // 마이에서 켜거나 시간을 바꿀 때처럼 고른 룩이 없을 때 서버에 넘기는 룩 자리값.
 export const SETTINGS_LOOK_ID = 'my-reminder-settings';
+export type ScheduleReason = 'initial' | 'time_change' | 'region_change' | 'replacement';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -65,16 +66,21 @@ export function scheduleFailText(result: Extract<ScheduleResult, { ok: false }>)
 }
 
 // 예약 결과를 사용 기록으로 남긴다(docs/EVENTS.md '추천 선택과 다음 날 알림'). 구독 키·토큰은 넣지 않는다.
-export function trackScheduleResult(result: ScheduleResult) {
+export function trackScheduleResult(result: ScheduleResult, scheduleReason: ScheduleReason) {
   if (result.ok) {
     track('notification_permission', { result: 'granted', platform: NOTIFY_PLATFORM });
-    track('notification_schedule_done', { scheduled_for: result.value.scheduledFor, platform: NOTIFY_PLATFORM });
+    track('notification_schedule_done', {
+      scheduled_for: result.value.scheduledFor,
+      platform: NOTIFY_PLATFORM,
+      schedule_reason: scheduleReason,
+    });
     return;
   }
   if (result.reason === 'permission_denied') track('notification_permission', { result: 'denied', platform: NOTIFY_PLATFORM });
   track('notification_schedule_failed', {
     reason: result.reason,
     platform: NOTIFY_PLATFORM,
+    schedule_reason: scheduleReason,
     ...(result.reason === 'request_failed' ? { stage: result.stage, error: result.error } : {}),
   });
 }

@@ -22,6 +22,8 @@
 
 Edge Function은 `RELEASE_GIT_SHA`, `RELEASED_AT` 환경변수를 읽는다. 비밀 값이 아니며 앱의 오류 보고와 운영 대조를 위해 공개 가능하다. 값이 없으면 거짓 버전을 만들지 않고 `null`을 반환한다.
 
+Supabase Edge Function Secrets는 프로젝트 공통 환경이며 설정 즉시 함수에서 읽힌다. 현재 `notifications` 함수는 두 값을 참조하지 않으므로 값을 바꿔도 알림 예약·발송 로직의 의미는 달라지지 않는다. 그래도 공통 환경 변경이므로 변경 전 notifications 소스의 참조 여부를 다시 검색하고, API health와 notifications smoke를 함께 기록한다.
+
 ## 수동 배포 전 체크리스트
 
 1. 배포 대상 branch가 clean인지 확인한다. 사용자의 기존 untracked 파일은 배포 commit에 포함하지 않는다.
@@ -34,6 +36,8 @@ Edge Function은 `RELEASE_GIT_SHA`, `RELEASED_AT` 환경변수를 읽는다. 비
 8. 옷장 조회, 저장→비교, 챗 grounded 응답, 이벤트 수락을 smoke test한다.
 9. 배포 기록에 project ref, function version, Git SHA, migration 목록, smoke 결과, 실행자를 남긴다.
 
+팀원이 Dashboard/CLI에서 직접 배포할 때도 순서를 바꾸지 않는다. 배포할 checkout의 `git rev-parse HEAD`를 먼저 기록하고, 그 SHA의 함수 파일 목록·내용으로 배포한 뒤 function version과 source bundle hash를 남긴다. `RELEASE_GIT_SHA`에는 실제 소스와 대조된 SHA만, `RELEASED_AT`에는 실제 함수 배포 시각만 넣는다. 이후 `/health`와 배포 소스가 모두 같은 SHA를 가리키는지 확인한다. health 값만 맞추기 위해 검증되지 않은 SHA를 설정하지 않는다.
+
 명령 예시는 실행 전 사람이 값과 권한을 확인한다.
 
 ```bash
@@ -45,6 +49,22 @@ curl https://<project-ref>.supabase.co/functions/v1/api/health
 ```
 
 `--no-verify-jwt`는 현재 MVP 설정을 재현할 뿐 안전한 최종 설정이라는 뜻이 아니다. 출시 전 전환 조건은 `docs/SECURITY_ACCESS_CONTROL.md`를 따른다.
+
+## 2026-12-01 Production 정합성 점검
+
+- API function version 40의 26개 배포 파일은 `origin/main` `a1a211905a3c7fb99a7f189a2566e56bbe649dee`와 전부 일치했다. 배포 bundle hash는 `84d5293502711af0955ea5268780245ec45c36e45336bb6f15b2a25eaf922905`다.
+- `/health`의 `git_sha`는 이전 값 `cb20eca1436efe37aaaac90d60509a6989b877e3`에 머물러 있어 소스 드리프트가 아니라 metadata 드리프트다.
+- 별도 승인 후에는 실제 version 40 배포 시각 `2026-12-01T07:37:34Z`와 위 SHA를 metadata로 설정하고 `/health`를 재확인할 수 있다. 현재 작업에서는 Secret을 변경하지 않았다.
+- `202611300001_notification_weather_point.sql`은 Production의 `lat/lon` 타입·nullable, validated CHECK 범위, 8인자 SECURITY DEFINER RPC 본문과 기본값, `postgres/service_role`만의 EXECUTE 권한까지 일치한다. 다만 `supabase_migrations.schema_migrations` 이력에만 없다.
+
+이 migration은 SQL을 재실행하거나 파일을 수정하지 않는다. 별도 승인 후 연결 project ref를 재확인하고 다음 history-only repair를 실행한 뒤 remote 목록과 실제 스키마를 다시 대조한다.
+
+```bash
+npx supabase migration repair 202611300001 --status applied --project-ref gctbcanltqgcymdlplyr
+npx supabase migration list --remote --project-ref gctbcanltqgcymdlplyr
+```
+
+repair는 스키마를 생성하는 명령이 아니라 migration history를 정합화하는 명령이다. 스키마 대조가 하나라도 다르면 실행하지 않는다. 잘못 기록했을 때는 원인을 확인한 뒤 `--status reverted`로 history만 되돌릴 수 있지만, 실제 스키마가 존재하는 현재 상태에서는 승인 없이 수행하지 않는다.
 
 ## 롤백
 

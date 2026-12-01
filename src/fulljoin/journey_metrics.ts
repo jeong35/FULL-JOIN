@@ -42,6 +42,7 @@ const MAX_TIMELINES_PER_NODE = 12;
 const DETAIL_PROPERTY_KEYS = new Set([
   "screen", "place", "via", "recommendation_type", "action", "error_code",
   "platform", "app_version", "analytics_version", "returning", "account_created", "logged_in",
+  "schedule_reason",
   "step", "source", "batch", "photo_count", "item_count", "success_count",
   "failure_count", "cutout_count", "tagged_count", "duration_ms", "retry",
 ]);
@@ -792,20 +793,70 @@ function buildRecommendationFunnel(events: readonly NormalizedEvent[]) {
   };
 }
 
-function buildNotificationMetrics(events: readonly NormalizedEvent[], range: MetricsRange) {
+const SCHEDULE_REASONS = ["initial", "time_change", "region_change", "replacement"] as const;
+type ScheduleReason = typeof SCHEDULE_REASONS[number] | "legacy_unknown";
+
+function scheduleReason(event: NormalizedEvent): ScheduleReason {
+  const value = stringProp(event, "schedule_reason");
+  return SCHEDULE_REASONS.includes(value as typeof SCHEDULE_REASONS[number])
+    ? value as typeof SCHEDULE_REASONS[number]
+    : "legacy_unknown";
+}
+
+function buildNotificationMetrics(
+  events: readonly NormalizedEvent[],
+  history: readonly NormalizedEvent[],
+  range: MetricsRange,
+) {
   const usersFor = (name: string, predicate: (event: NormalizedEvent) => boolean = () => true) =>
     new Set(events.filter((event) => event.name === name && event.user_id !== null && predicate(event)).map((event) => event.user_id!));
   const choices = usersFor("recommendation_choice");
   const prompts = usersFor("notification_prompt_view");
   const consents = usersFor("notification_consent");
-  const permissionGranted = usersFor("notification_permission", (event) => stringProp(event, "result") === "granted");
+  const grantedPermissions = events.filter((event) =>
+    event.name === "notification_permission" && event.user_id !== null && stringProp(event, "result") === "granted");
+  const permissionGranted = new Set<string>();
+  for (const consent of events.filter((event) => event.name === "notification_consent" && event.user_id !== null)) {
+    if (grantedPermissions.some((permission) =>
+      permission.user_id === consent.user_id && permission.effective_at >= consent.effective_at)) {
+      permissionGranted.add(consent.user_id!);
+    }
+  }
+  const scheduleAttempts = events.filter((event) =>
+    ["notification_schedule_done", "notification_schedule_failed"].includes(event.name));
+  const scheduleSuccesses = scheduleAttempts.filter((event) => event.name === "notification_schedule_done");
   const scheduled = usersFor("notification_schedule_done");
+  const initialAttempts = scheduleAttempts.filter((event) =>
+    ["initial", "legacy_unknown"].includes(scheduleReason(event)));
+  const consentLinkedAttempts = new Set<string>();
+  const consentLinkedSuccesses = new Set<string>();
+  for (const consent of events.filter((event) => event.name === "notification_consent" && event.user_id !== null)) {
+    const attempt = initialAttempts.find((candidate) =>
+      candidate.user_id === consent.user_id && candidate.effective_at >= consent.effective_at);
+    if (attempt === undefined) continue;
+    consentLinkedAttempts.add(consent.user_id!);
+    if (attempt.name === "notification_schedule_done") consentLinkedSuccesses.add(consent.user_id!);
+  }
   const maturityPoint = Math.min(Date.now(), Date.parse(range.to));
-  const matured = usersFor("notification_schedule_done", (event) => {
+  const selectedScheduleSources = new Set(scheduleSuccesses.map((event) => event.source_index));
+  const latestScheduleState = new Map<string, NormalizedEvent>();
+  for (const event of history) {
+    if (event.user_id === null || !["notification_schedule_done", "notification_cancel"].includes(event.name)) continue;
+    const previous = latestScheduleState.get(event.user_id);
+    if (previous === undefined || previous.effective_at <= event.effective_at) latestScheduleState.set(event.user_id, event);
+  }
+  const matured = new Set([...latestScheduleState].flatMap(([userId, event]) => {
+    if (event.name !== "notification_schedule_done" || !selectedScheduleSources.has(event.source_index)) return [];
     const scheduledFor = Date.parse(stringProp(event, "scheduled_for") ?? "");
-    return Number.isFinite(scheduledFor) && scheduledFor <= maturityPoint;
+    return Number.isFinite(scheduledFor) && scheduledFor <= maturityPoint ? [userId] : [];
+  }));
+  const opens = usersFor("notification_open", (open) => {
+    if (open.user_id === null) return false;
+    const schedule = latestScheduleState.get(open.user_id);
+    if (schedule?.name !== "notification_schedule_done") return false;
+    const scheduledFor = Date.parse(stringProp(schedule, "scheduled_for") ?? "");
+    return Number.isFinite(scheduledFor) && open.effective_at >= scheduledFor;
   });
-  const opens = usersFor("notification_open");
   const reselects = usersFor("notification_recommendation_reselect");
   const cohortReturn = (decisionName: "notification_consent" | "notification_decline") => {
     const decisions = new Map<string, number>();
@@ -825,7 +876,25 @@ function buildNotificationMetrics(events: readonly NormalizedEvent[], range: Met
     permission_granted_users: permissionGranted.size,
     permission_granted_rate_pct: percentage(permissionGranted.size, consents.size),
     schedule_success_users: scheduled.size,
-    schedule_success_rate_pct: percentage(scheduled.size, consents.size),
+    schedule_attempt_count: scheduleAttempts.length,
+    schedule_success_count: scheduleSuccesses.length,
+    schedule_failure_count: scheduleAttempts.length - scheduleSuccesses.length,
+    schedule_success_rate_pct: percentage(scheduleSuccesses.length, scheduleAttempts.length),
+    initial_schedule_attempt_users: consentLinkedAttempts.size,
+    initial_schedule_attempt_rate_pct: percentage(consentLinkedAttempts.size, consents.size),
+    initial_schedule_success_users: consentLinkedSuccesses.size,
+    initial_schedule_success_rate_pct: percentage(consentLinkedSuccesses.size, consents.size),
+    schedule_reason_breakdown: ([...SCHEDULE_REASONS, "legacy_unknown"] as const).map((reason) => {
+      const attempts = scheduleAttempts.filter((event) => scheduleReason(event) === reason);
+      const successes = attempts.filter((event) => event.name === "notification_schedule_done");
+      return {
+        reason,
+        attempts: attempts.length,
+        successes: successes.length,
+        users: new Set(attempts.flatMap((event) => event.user_id === null ? [] : [event.user_id])).size,
+        success_rate_pct: percentage(successes.length, attempts.length),
+      };
+    }),
     matured_schedule_users: matured.size,
     notification_open_users: new Set([...opens].filter((userId) => matured.has(userId))).size,
     notification_revisit_rate_pct: percentage(new Set([...opens].filter((userId) => matured.has(userId))).size, matured.size),
@@ -834,7 +903,7 @@ function buildNotificationMetrics(events: readonly NormalizedEvent[], range: Met
     consent_cohort_revisit: cohortReturn("notification_consent"),
     decline_cohort_revisit: cohortReturn("notification_decline"),
     delivery_observable: false,
-    delivery_note: "예약 성공은 브라우저 구독·서버 예약 성공이며 실제 기기 전달 성공을 뜻하지 않음",
+    delivery_note: "예약 성공률은 성공 건수 / 전체 예약 시도 건수다. 재예약은 신규 동의로 세지 않으며, legacy 이벤트의 사유는 legacy_unknown이다. 현재 유효한 마지막 예약만 성숙 분모에 포함한다.",
   };
 }
 
@@ -855,9 +924,13 @@ export function analyzeJourneys(
     (options.platform === null || event.platform === options.platform) &&
     (options.appVersion === null || stringProp(event, "app_version") === options.appVersion) &&
     (options.analyticsVersion === null || stringProp(event, "analytics_version") === options.analyticsVersion));
+  const notificationFunnel = buildSequentialFunnels(selected.filter((event) =>
+    event.name !== "notification_schedule_done" || ["initial", "legacy_unknown"].includes(scheduleReason(event))))
+    .find((funnel) => funnel.key === "notification");
   const sequentialFunnels = buildSequentialFunnels(selected).map((funnel) =>
     funnel.key === "chat" ? buildChatRequestFunnel(selected)
       : funnel.key === "recommendation" ? buildRecommendationFunnel(selected)
+        : funnel.key === "notification" && notificationFunnel !== undefined ? notificationFunnel
         : funnel);
   return {
     range,
@@ -880,7 +953,11 @@ export function analyzeJourneys(
     chat_action_metrics: buildChatActionMetrics(selected),
     recommendation_metrics: buildRecommendationMetrics(selected),
     retention: buildRetention(retentionEvents, range),
-    notification_metrics: buildNotificationMetrics(selected, range),
+    notification_metrics: buildNotificationMetrics(
+      selected,
+      allEligible.filter((event) => event.effective_at < Date.parse(range.to)),
+      range,
+    ),
     selected_event_count: selected.length,
     selected_user_count: new Set(selected.flatMap((event) => event.user_id === null ? [] : [event.user_id])).size,
     selected_session_count: new Set(selected.map((event) => event.analysis_session_id)).size,

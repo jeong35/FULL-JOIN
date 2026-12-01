@@ -261,7 +261,7 @@ function ChatScreen({ session }: { session: Session }) {
         setActionBusy(action.action_id);
         track('chat_reminder_accepted', common);
         const result = await scheduleRecommendationNotification(session.userId, 'chat-daily-outfit', new Date());
-        trackScheduleResult(result);
+        trackScheduleResult(result, 'initial');
         if (!result.ok) throw new Error(result.reason);
         track('chat_reminder_scheduled', { ...common, scheduled_for: result.value.scheduledFor });
         track('chat_action_completed', { ...common, success: true });

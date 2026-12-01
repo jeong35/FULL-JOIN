@@ -125,8 +125,18 @@ Outbox Hotfix는 legacy outbox를 계정별로 분리하고 현재 JWT 계정의
 
 잔여 검증은 다음과 같다.
 
-- `recommendation_next`: 운영 synthetic 계정에서 저장 사진과 옷장 조합을 늘려도 한 시점의 추천 후보가 하나만 생성되어 실제 “다음 추천” 컨트롤이 나타나지 않았다. 복수 추천 후보가 실제로 생성되는 계정에서 UI 조작 → HTTP 성공 → `user_events` 저장 → 대시보드의 다른 조합 탐색률 반영을 확인한다. 이벤트를 직접 INSERT해 완료 처리하지 않는다.
+- `recommendation_next`: 2026-12-01 운영 `team` 계정의 web UI 한 visit에서 실제 3건(`next_count` 1→2→3)이 저장됐다. 각 행의 from/to 추천 식별자와 직후 `recommendation_view`가 확인됐고, v2/team 필터 집계는 이벤트 3건을 distinct visit 1건으로 계산한다(노출 visit 26건 중 다른 조합 탐색 visit 1건, 3.8%). participant 성과로 합산하지 않으며, 베타 참여자 표본의 탐색률은 별도 측정한다.
 - Browser preflight: exact SHA artifact preflight, Production/immutable URL HTML hash 일치, 실제 UI smoke는 통과했다. 사용한 브라우저 자동화 환경이 `navigator.serviceWorker`, Cache Storage 내부 상태를 노출하지 않아 Service Worker·Cache Storage의 엄격한 내부 검사는 미확인이다. 기능 결함으로 단정하지 않고 실제 Safari/Chrome 개발자 도구에서 bundle URL, Network 목적지, SW version/cache를 다음 점검 때 기록한다.
+
+## 2026-12-01 PR #53 이후 운영 기준선
+
+- main/Expo 소스 기준: `a1a211905a3c7fb99a7f189a2566e56bbe649dee`
+- Expo Production: deployment UUID `01a2308b-2ad9-7a0e-8ed0-aca778cfce58`, deployment identifier `g8tom49fjb`, production alias `https://odit.expo.app`
+- API: function version 40. 배포 소스는 main과 일치하지만 health metadata는 이전 SHA라 별도 정합화가 필요하다.
+- notifications: function version 11. 이번 분석 수정 작업에서는 재배포하지 않는다.
+- Production weather point 스키마는 migration SQL과 일치하나 `202611300001` history 레코드는 누락되어 있다. repair는 별도 승인 전 수행하지 않는다.
+- 과잠은 로컬 DB 트랜잭션에서 `점퍼 / 네이비 / 레귤러 / 모양=과잠 / 팔 색=화이트` 등록→조회→rollback 후 0건을 확인했다. Production 데이터는 만들지 않았다.
+- 플리스는 Production 옷장 행은 있으나 비교할 style image 후보가 없어 비교 동작은 계속 미검증이다. 후보를 임의 생성하지 않는다.
 
 ## 종료와 결과 기록
 

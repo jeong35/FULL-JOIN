@@ -43,6 +43,20 @@ assert.equal(wardrobeInputSchema.safeParse({
   visual_fit: null,
 }).success, true);
 
+const varsity = wardrobeInputSchema.parse({
+  user_id: "demo-user",
+  slot: "아우터",
+  kind: "점퍼",
+  color: "네이비",
+  visual_fit: "레귤러",
+  material: ["면"],
+  pattern: "무지",
+  seasons: ["가을", "겨울"],
+  details: { "모양": "과잠", "팔 색": "화이트" },
+});
+assert.deepEqual(JSON.parse(JSON.stringify(varsity)).details, { "모양": "과잠", "팔 색": "화이트" });
+assert.equal(wardrobeInputSchema.safeParse({ ...varsity, kind: "코트" }).success, false);
+
 assert.equal(wardrobeInputSchema.safeParse({
   user_id: "demo-user",
   slot: "하의",

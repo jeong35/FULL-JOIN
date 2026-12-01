@@ -25,6 +25,22 @@ export type LlmMetricRow = {
 
 export type MetricsRange = { from: string; to: string };
 
+export type ProductAnalyticsOptions = {
+  includeTests: boolean;
+  platform: string | null;
+  appVersion: string | null;
+  analyticsVersion: string | null;
+  cohort: "all" | "new" | "returning";
+};
+
+const DEFAULT_PRODUCT_OPTIONS: ProductAnalyticsOptions = {
+  includeTests: false,
+  platform: null,
+  appVersion: null,
+  analyticsVersion: null,
+  cohort: "all",
+};
+
 const KST_OFFSET_MS = 9 * 60 * 60 * 1_000;
 const TEST_USER_PATTERN = /^(?:eval|test|smoke)-/u;
 
@@ -146,19 +162,45 @@ export function summarizeProductAnalytics(
   allEvents: readonly AnalyticsEventRow[],
   wardrobeRows: readonly WardrobeCountRow[],
   range: MetricsRange,
+  options: ProductAnalyticsOptions = DEFAULT_PRODUCT_OPTIONS,
 ) {
-  const eligibleEvents = normalizeAnalyticsEvents(allEvents).filter((event) => !isTestEvent(event));
-  const events = eligibleEvents.filter((event) => inRange(timestamp(event), range));
-  const excludedEvents = normalizeAnalyticsEvents(allEvents).filter(isTestEvent).filter((event) => inRange(timestamp(event), range)).length;
+  const normalized = normalizeAnalyticsEvents(allEvents);
+  const eligibleEvents = normalized.filter((event) => options.includeTests || !isTestEvent(event));
+  const firstActivityByUser = new Map<string, number>();
+  for (const event of eligibleEvents) {
+    if (event.user_id === null) continue;
+    const point = timestamp(event);
+    const existing = firstActivityByUser.get(event.user_id);
+    if (existing === undefined || point < existing) firstActivityByUser.set(event.user_id, point);
+  }
+  const matchesDimensions = (event: AnalyticsEventRow) =>
+    (options.platform === null || event.platform === options.platform) &&
+    (options.appVersion === null || event.props.app_version === options.appVersion) &&
+    (options.analyticsVersion === null || event.props.analytics_version === options.analyticsVersion);
+  const matchesCohort = (event: AnalyticsEventRow) => {
+    if (options.cohort === "all") return true;
+    if (event.user_id === null) return false;
+    const first = firstActivityByUser.get(event.user_id);
+    return options.cohort === "new"
+      ? first !== undefined && inRange(first, range)
+      : first !== undefined && first < Date.parse(range.from);
+  };
+  const events = eligibleEvents.filter((event) =>
+    inRange(timestamp(event), range) && matchesDimensions(event) && matchesCohort(event));
+  const excludedEvents = normalized.filter(isTestEvent)
+    .filter((event) => inRange(timestamp(event), range)).length;
   const activeUsers = uniqueUsers(events);
-  const firstLoginByUser = new Map<string, number>();
+  const firstLoginByUser = new Map<string, AnalyticsEventRow>();
   for (const event of eligibleEvents.filter((candidate) => candidate.name === "login_success" && candidate.user_id !== null)) {
     const point = timestamp(event);
     const existing = firstLoginByUser.get(event.user_id!);
-    if (existing === undefined || point < existing) firstLoginByUser.set(event.user_id!, point);
+    if (existing === undefined || point < timestamp(existing)) firstLoginByUser.set(event.user_id!, event);
   }
-  const newUsers = new Set([...firstLoginByUser].filter(([, point]) => inRange(point, range)).map(([userId]) => userId));
-  const wardrobeCounts = currentWardrobeCounts(wardrobeRows.filter((row) => !TEST_USER_PATTERN.test(row.user_id)));
+  const newUsers = new Set([...firstLoginByUser]
+    .filter(([, login]) => inRange(timestamp(login), range) && matchesDimensions(login) && matchesCohort(login))
+    .map(([userId]) => userId));
+  const wardrobeCounts = currentWardrobeCounts(wardrobeRows.filter((row) =>
+    options.includeTests || !TEST_USER_PATTERN.test(row.user_id)));
   const usersWithFive = [...newUsers].filter((userId) => (wardrobeCounts.get(userId) ?? 0) >= 5).length;
   const wardrobeUsers = [...activeUsers].map((userId) => wardrobeCounts.get(userId) ?? 0);
   const introUsers = eventUsers(events, ["intro_view"]);
@@ -195,6 +237,8 @@ export function summarizeProductAnalytics(
   return {
     range,
     timezone: "Asia/Seoul",
+    options,
+    snapshot_scope: "현재 wardrobe_items snapshot은 선택 필터의 이벤트가 있는 사용자 집합에만 조인하며 item 자체의 앱·analytics 버전을 주장하지 않음",
     excluded_test_event_count: excludedEvents,
     active_users: activeUsers.size,
     new_users: newUsers.size,
