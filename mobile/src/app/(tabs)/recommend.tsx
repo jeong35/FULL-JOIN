@@ -11,7 +11,7 @@ import Svg, { Path } from 'react-native-svg';
 import { ArtPager, ViewToggle } from '@/components/ArtPager';
 import { GlassView } from '@/components/GlassView';
 import { LookChosenSheet } from '@/components/LookChosenSheet';
-import { MatchBadge, MatchLegend, UmbrellaIcon, WeatherIcon } from '@/components/LookParts';
+import { MatchBadge, MatchLegend, WeatherIcon } from '@/components/LookParts';
 import { PinIcon, RegionSheet } from '@/components/RegionSheet';
 import { Bone, BONE_ON_CARD, SkeletonPulse } from '@/components/Skeleton';
 import { TabIcon } from '@/components/TabIcon';
@@ -37,8 +37,6 @@ import {
   hasPickedRegion,
   loadWeather,
   locateCurrentRegion,
-  needsUmbrella,
-  rainHoursLabel,
   setRegion,
   fitsTemp,
   tempDistance,
@@ -333,6 +331,7 @@ export default function RecommendScreen() {
             status={weather.status}
             source={weather.source}
             day={day}
+            nextDay={selected === today ? weather.days[weather.days.findIndex((item) => item.date === selected) + 1] : undefined}
             plan={undefined}
             hourlyOpen={hourlyOpen}
             onToggle={() => setHourlyOpen((open) => !open)}
@@ -510,7 +509,7 @@ function CompactWeather({ date, isToday, day, status, onPress }: {
   );
 }
 
-function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onToggle, onRetry }: {
+function WeatherCard({ date, isToday, status, source, day, nextDay, plan, hourlyOpen, onToggle, onRetry }: {
   date: string;
   isToday: boolean;
   status: 'idle' | 'loading' | 'ready' | 'error';
@@ -520,6 +519,8 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
   hourlyOpen: boolean;
   onToggle: () => void;
   onRetry: () => void;
+  /** 오늘이면 내일 날씨(시간별 줄을 내일 새벽까지 이어 보여 준다) */
+  nextDay?: DayWeather;
 }) {
   const heading = `${longDateLabel(date)} · ${isToday ? nowLabel() : plan !== undefined ? `${plan.title} 날` : '하루 날씨'}`;
   if (day === undefined) {
@@ -571,9 +572,14 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
   const now = isToday ? currentTemp(day) : day.max;
   const tip = weatherTip(day);
   const canOpen = day.hourly.length > 0;
-  // 12/01 비 오는 시각: 시간별 칸에 우산 + 비 올 확률, 아래 안내에 '14~18시에 비'(weatherTip).
-  // '시간별' 글 앞 우산은 넣었다가 뺐다 — 자리가 좁아 '체감 · 아침 · 낮' 줄이 두 줄로 넘어감.
-  const rainAt = rainHoursLabel(day);
+  // 12/02 시간별(아이폰 날씨처럼): 칸 배경 없이 '시각 · 날씨 그림 · 비 확률 · 기온'을 옆으로 넘겨 본다.
+  // 오늘은 지금 시각이 든 칸부터 '지금'으로 시작하고, 내일 시간까지 이어 붙인다(전에는 지난 08시 칸도 보이고 첫 칸이 늘 '지금').
+  const nowHour = new Date().getHours();
+  const nowIndex = isToday ? day.hourly.reduce((at, hour, index) => (Number(hour.time.slice(0, 2)) <= nowHour ? index : at), -1) : -1;
+  const hours = [
+    ...day.hourly.slice(Math.max(0, nowIndex)).map((hour, index) => ({ hour, key: `t${hour.time}`, label: index === 0 && nowIndex >= 0 ? '지금' : `${Number(hour.time.slice(0, 2))}시`, now: index === 0 && nowIndex >= 0 })),
+    ...(isToday ? nextDay?.hourly ?? [] : []).map((hour, index) => ({ hour, key: `n${hour.time}`, label: `${index === 0 ? '내일 ' : ''}${Number(hour.time.slice(0, 2))}시`, now: false })),
+  ];
   return (
     <GlassView flat radius={22} style={styles.weather}>
       <Text style={styles.weatherHeading}>{heading}</Text>
@@ -599,28 +605,24 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
         )}
       </Pressable>
       {hourlyOpen && canOpen && (
-        <View style={styles.hourly}>
-          {day.hourly.slice(0, 7).map((hour, index) => {
-            const rain = needsUmbrella(hour);
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.hourlyScroll} contentContainerStyle={styles.hourly}>
+          {hours.map(({ hour, key, label, now }) => {
+            // 비 · 눈 그림이거나 비 올 확률이 30% 이상이면 그림 아래에 확률(아이폰처럼). 아니면 빈 줄로 높이만 맞춘다.
+            const wet = hour.sky === '비' || hour.sky === '소나기' || hour.sky === '비/눈' || hour.sky === '눈';
+            const showPop = wet || hour.pop >= 30;
             return (
               <View
-                key={hour.time}
-                accessibilityLabel={rain ? `${Number(hour.time.slice(0, 2))}시 ${hour.temp}도, 비 ${hour.pop}%` : undefined}
-                style={[styles.hourCell, rainAt !== null && styles.hourCellTall, rain && styles.hourCellRain, index === 0 && isToday && styles.hourCellNow]}>
-                <Text style={[styles.hourLabel, index === 0 && isToday && styles.hourLabelNow]}>{index === 0 && isToday ? '지금' : `${Number(hour.time.slice(0, 2))}시`}</Text>
+                key={key}
+                accessibilityLabel={`${now ? '지금' : label} ${hour.temp}도, ${hour.sky}${showPop ? `, 비 ${hour.pop}%` : ''}`}
+                style={styles.hourCell}>
+                <Text style={[styles.hourLabel, now && styles.hourLabelNow]} numberOfLines={1}>{label}</Text>
+                <WeatherIcon sky={hour.sky} size={28} />
+                <Text style={styles.hourPop}>{showPop ? `${hour.pop}%` : ' '}</Text>
                 <Text style={styles.hourTemp}>{hour.temp}°</Text>
-                {rain ? (
-                  <View style={styles.hourRain}>
-                    <UmbrellaIcon size={12} />
-                    <Text style={styles.hourPop}>{hour.pop}%</Text>
-                  </View>
-                ) : rainAt !== null ? (
-                  <View style={styles.hourRain} />
-                ) : null}
               </View>
             );
           })}
-        </View>
+        </ScrollView>
       )}
       <View style={styles.tip}>
         <TempIcon />
@@ -1189,17 +1191,13 @@ const styles = StyleSheet.create({
   weatherEmpty: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
   hourlyToggle: { flexDirection: 'row', alignItems: 'center', gap: 1 },
   hourlyToggleText: { fontFamily: fonts.bold, fontSize: 12, color: colors.textPurple },
-  hourly: { flexDirection: 'row', gap: 2 },
-  hourCell: { flex: 1, height: 46, borderRadius: 10, alignItems: 'center', justifyContent: 'center', gap: 1 },
-  hourCellNow: { backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow },
-  // 그날 비 오는 시각이 있으면 칸을 조금 키워 우산 줄을 둔다(비 없는 칸은 빈 줄로 높이만 맞춤).
-  hourCellTall: { height: 64 },
-  hourCellRain: { backgroundColor: colors.purpleTint },
-  hourRain: { height: 14, flexDirection: 'row', alignItems: 'center', gap: 1 },
-  hourPop: { fontFamily: fonts.bold, fontSize: 10, color: colors.textPurple },
-  hourLabel: { fontFamily: fonts.regular, fontSize: 11, color: colors.textSecondary },
+  hourlyScroll: { marginHorizontal: -4 },
+  hourly: { flexDirection: 'row', gap: 4, paddingHorizontal: 4 },
+  hourCell: { minWidth: 46, paddingHorizontal: 2, alignItems: 'center', gap: 4 },
+  hourLabel: { fontFamily: fonts.medium, fontSize: 12, color: colors.textSecondary },
   hourLabelNow: { fontFamily: fonts.bold, color: colors.textPurple },
-  hourTemp: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },
+  hourPop: { fontFamily: fonts.bold, fontSize: 11, lineHeight: 13, color: colors.textPurple },
+  hourTemp: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
   tip: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.purpleTint },
   tipText: { flex: 1, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, color: colors.text },
   source: { alignSelf: 'flex-end', marginTop: -2, fontFamily: fonts.regular, fontSize: 11, color: colors.textSecondary },

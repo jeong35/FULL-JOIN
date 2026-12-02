@@ -8,7 +8,7 @@ import { NO_RECENT_WEAR, recentWear, wearPenalty, type RecentWear } from './rece
 import type { Plan } from './plans';
 import { heartStyleImage, type HeartState } from './store';
 import type { ArchiveImage, HeartItem, WardrobeItem } from './types';
-import { fitsTemp, isFreezing, isPadding, needsOuter, type DayWeather } from './weather';
+import { fitsTemp, isFreezing, needsOuter, type DayWeather } from './weather';
 
 export type OwnedPiece = Extract<OutfitPiece, { type: 'owned' }>;
 export type Match = '같은 옷' | '비슷한 옷' | '대신 입기';
@@ -48,10 +48,11 @@ export const RECENT_PHOTOS = 8;
 
 const SLOT_ORDER: readonly Slot[] = ['아우터', '상의', '원피스', '하의', '신발', '가방', '잡화'];
 
-// 12/02: 영하인 날은 옷장에 패딩이 있으면 패딩을 입은 룩만 맞는 룩으로 본다.
-function weatherFits(pieces: readonly OwnedPiece[], day: DayWeather | undefined, hasPadding: boolean): boolean {
+// 12/02: 영하인 날은 옷장에 그날 입을 만한 겉옷(패딩 · 롱코트 등)이 있으면 겉옷을 입은 룩만 맞는 룩으로 본다
+// (처음엔 패딩만이었는데 "코트랑 패딩 둘 다"로 바꿈 — 겉옷도 기온표에 맞아야 하니 얇은 겉옷은 저절로 빠진다).
+function weatherFits(pieces: readonly OwnedPiece[], day: DayWeather | undefined, hasWarmOuter: boolean): boolean {
   if (day === undefined) return true;
-  if (isFreezing(day) && hasPadding && !pieces.some((piece) => isPadding(piece.wardrobeItem))) return false;
+  if (isFreezing(day) && hasWarmOuter && !pieces.some((piece) => piece.wardrobeItem.slot === '아우터')) return false;
   return pieces.every((piece) => fitsTemp(piece.wardrobeItem, day));
 }
 
@@ -87,7 +88,7 @@ export function recommend(input: {
   const looks: Look[] = [];
   const almost: AlmostLook[] = [];
   let pending = 0;
-  const hasPadding = wardrobe.some(isPadding);
+  const hasWarmOuter = day !== undefined && wardrobe.some((item) => item.slot === '아우터' && fitsTemp(item, day));
   for (const image of [...archive].sort(bySaved)) {
     const heart = hearts[image.id];
     const result = heart?.result ?? null;
@@ -102,7 +103,7 @@ export function recommend(input: {
     const styleMatch = styleMatches(image, styles);
     if (missing.length === 0 && owned.length >= 2) {
       // 12/02: 날씨를 알면 그날 기온에 맞는 사진 룩만 오늘의 룩으로(0°에 반소매 룩이 맨 앞에 나오던 것). 안 맞으면 옷장 조합으로 넘어간다.
-      const weatherFit = weatherFits(owned, day, hasPadding);
+      const weatherFit = weatherFits(owned, day, hasWarmOuter);
       if (day !== undefined && !weatherFit) continue;
       looks.push({ image, pieces: owned, weatherFit, styleMatch });
     } else if (missing.length === 1 && owned.length >= 1) {
