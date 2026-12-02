@@ -2,10 +2,10 @@
 // evalset.jsonl 을 읽어 케이스마다 실행·채점하고 results/ 에 결과 파일과 이력 한 줄을 남긴다.
 // 실행: node --env-file-if-exists=.env evals/run_evals.ts --change "변경 설명" --golden "47/47 passed" [--live-chat]
 // 케이스를 추가해도 이 파일은 고치지 않는다. 새 expect 키를 도입할 때만 검사를 추가한다.
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { execSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { execSync, spawnSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyGap } from "../src/fulljoin/gap_analysis.ts";
 
@@ -17,13 +17,16 @@ const argValue = (name: string): string | null => {
   return index >= 0 && index + 1 < args.length ? args[index + 1] : null;
 };
 const LIVE_CHAT = args.includes("--live-chat");
+const LIVE_TAGGING = args.includes("--live-tagging");
 const CHAT_STORED_DIR = join(here, "fixtures", "chat"); // 저장된 챗봇 응답(오답 주입 확인용)
 const RESULTS_DIR = argValue("--results-dir") ?? join(here, "results"); // 동작 확인용 실행은 다른 폴더로
 const API_BASE = (process.env.EVAL_API_BASE ?? "").replace(/\/+$/, "");
+const TRACE_TOKEN = process.env.EVAL_TRACE_TOKEN ?? "";
 
 type Json = any;
 type Tag = { slot: string; kind: string; color: string | null; visual_fit: string | null; visibility: string };
 type Case = { id: string; category: string; mode: string; query: Json; expect: Json; graders: string[]; note?: string; ac?: string[]; blocking?: boolean };
+type EvalSession = { user_id: string; access_token: string };
 
 const readJsonl = (path: string): Json[] => readFileSync(path, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line));
 const evalsetText = readFileSync(join(here, "evalset.jsonl"), "utf8");
@@ -35,6 +38,24 @@ const targets = JSON.parse(readFileSync(join(here, "targets.json"), "utf8"));
 const judgePromptText = readFileSync(join(here, "judge_prompt.md"), "utf8");
 const judgeSystem = judgePromptText.split("<<<JUDGE")[1]?.split("JUDGE>>>")[0]?.trim() ?? "";
 const judgeVersion = (judgePromptText.match(/judge_v\d+|초안 v\d+/) ?? ["unknown"])[0];
+
+function readOptionalJsonFile(pathValue: string | undefined): Json {
+  if (!pathValue) return {};
+  const path = resolve(root, pathValue);
+  if (!existsSync(path)) throw new Error(`설정 파일을 찾을 수 없다: ${path}`);
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+const authSessions = readOptionalJsonFile(process.env.EVAL_AUTH_SESSIONS_FILE) as Record<string, EvalSession>;
+const taggingInputs = readOptionalJsonFile(process.env.EVAL_TAGGING_INPUTS_FILE) as Record<string, Json>;
+
+function sessionForCase(caseId: string): EvalSession | null {
+  const configured = authSessions[caseId];
+  if (configured?.user_id && configured.access_token) return configured;
+  const userId = process.env.EVAL_USER_ID;
+  const accessToken = process.env.EVAL_ACCESS_TOKEN;
+  return userId && accessToken ? { user_id: userId, access_token: accessToken } : null;
+}
 
 // ---- 공통 검사: 태깅 출력이 스키마의 보기 목록(enum) 안에 있는가 (AC1) ----
 const schema = JSON.parse(readFileSync(join(root, "src", "fulljoin", "schemas", "style_image.schema.json"), "utf8"));
@@ -82,15 +103,38 @@ function gradeGap(expect: Json, labelItems: Tag[], wardrobe: Json[]) {
   return { correct, total: labelItems.length, detail, pass: correct === labelItems.length };
 }
 
-async function postJson(path: string, body: Json): Promise<Json> {
-  const response = await fetch(`${API_BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(40_000) });
+async function requestJson(path: string, options: {
+  method?: "POST" | "DELETE";
+  body?: Json;
+  accessToken?: string;
+  adminToken?: string;
+  timeoutMs?: number;
+} = {}): Promise<{ response: Response; data: Json }> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (options.accessToken) headers.authorization = `Bearer ${options.accessToken}`;
+  if (options.adminToken) headers["x-admin-token"] = options.adminToken;
+  if (TRACE_TOKEN) {
+    headers["x-trace-source"] = "synthetic";
+    headers["x-trace-token"] = TRACE_TOKEN;
+  }
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: options.method ?? "POST",
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    signal: AbortSignal.timeout(options.timeoutMs ?? 40_000),
+  });
   const data = await response.json().catch(() => ({}));
+  return { response, data };
+}
+
+async function postJson(path: string, body: Json, options: Omit<Parameters<typeof requestJson>[1], "method" | "body"> = {}): Promise<Json> {
+  const { response, data } = await requestJson(path, { ...options, method: "POST", body });
   if (!response.ok) throw new Error(`${path} → HTTP ${response.status} ${JSON.stringify(data).slice(0, 200)}`);
   return data;
 }
 
 // 챗봇 케이스: 저장된 응답이 있으면 그것을, --live-chat 이면 배포 API 를 쓴다.
-async function runChat(c: Case, runId: string): Promise<{ output: Json; wardrobeIds: string[] } | { notRun: string }> {
+async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[] } | { notRun: string }> {
   const storedPath = join(CHAT_STORED_DIR, `${c.id}.json`);
   if (!LIVE_CHAT && existsSync(storedPath)) {
     const stored = JSON.parse(readFileSync(storedPath, "utf8"));
@@ -98,16 +142,92 @@ async function runChat(c: Case, runId: string): Promise<{ output: Json; wardrobe
   }
   if (!LIVE_CHAT) return { notRun: "챗봇(베타) 케이스는 --live-chat 을 줄 때만 배포 서버로 실행한다" };
   if (API_BASE === "") return { notRun: "EVAL_API_BASE 가 없다" };
-  const userId = `eval-${c.id}-${runId}`;
+  const session = sessionForCase(c.id);
+  if (session === null) return { notRun: `JWT 세션이 없다(EVAL_AUTH_SESSIONS_FILE의 ${c.id} 또는 EVAL_USER_ID/EVAL_ACCESS_TOKEN 필요)` };
+  const userId = session.user_id;
   const wardrobeIds: string[] = [];
-  for (const item of c.query.wardrobe as Json[]) {
-    const created = await postJson("/wardrobe", { user_id: userId, slot: item.slot, kind: item.kind, color: item.color, visual_fit: item.visual_fit });
-    const id = created.id ?? created.wardrobe_item?.id ?? created.item?.id;
-    if (typeof id === "string") wardrobeIds.push(id);
+  try {
+    for (const item of c.query.wardrobe as Json[]) {
+      const created = await postJson("/wardrobe", { user_id: userId, slot: item.slot, kind: item.kind, color: item.color, visual_fit: item.visual_fit }, { accessToken: session.access_token });
+      const id = created.id ?? created.wardrobe_item?.id ?? created.item?.id;
+      if (typeof id === "string") wardrobeIds.push(id);
+    }
+    await postJson(`/style-images/${c.query.style_image_id}/heart`, { user_id: userId }, { accessToken: session.access_token });
+    const output = await postJson("/chat", {
+      user_id: userId,
+      request_id: randomUUID(),
+      style_image_id: c.query.style_image_id,
+      message: c.query.message,
+    }, { accessToken: session.access_token, timeoutMs: 60_000 });
+    return { output, wardrobeIds };
+  } finally {
+    for (const wardrobeId of wardrobeIds) {
+      const { response } = await requestJson(`/wardrobe/${encodeURIComponent(wardrobeId)}`, {
+        method: "DELETE",
+        body: { user_id: userId },
+        accessToken: session.access_token,
+      });
+      if (!response.ok) console.warn(`정리 실패: ${c.id} wardrobe ${wardrobeId} HTTP ${response.status}`);
+    }
+    const { response } = await requestJson(`/style-images/${encodeURIComponent(c.query.style_image_id)}/heart`, {
+      method: "DELETE",
+      body: { user_id: userId },
+      accessToken: session.access_token,
+    });
+    if (!response.ok) console.warn(`정리 실패: ${c.id} heart HTTP ${response.status}`);
   }
-  await postJson(`/style-images/${c.query.style_image_id}/heart`, { user_id: userId });
-  const output = await postJson("/chat", { user_id: userId, style_image_id: c.query.style_image_id, message: c.query.message });
-  return { output, wardrobeIds };
+}
+
+async function runTagging(c: Case): Promise<{ output: Json } | { notRun: string }> {
+  if (!LIVE_TAGGING) return { notRun: "새 사진 태깅 케이스는 --live-tagging 을 줄 때만 실행한다" };
+  if (API_BASE === "") return { notRun: "EVAL_API_BASE 가 없다" };
+  const adminToken = process.env.EVAL_ANALYZE_ADMIN_TOKEN;
+  if (!adminToken) return { notRun: "EVAL_ANALYZE_ADMIN_TOKEN 이 없다" };
+  const configured = taggingInputs[c.id];
+  if (typeof configured !== "object" || configured === null || Array.isArray(configured)) {
+    return { notRun: `EVAL_TAGGING_INPUTS_FILE 에 ${c.id}의 Storage 입력이 없다` };
+  }
+  const body = {
+    ...configured,
+    ...(c.query.caption === null ? { caption: undefined } : { caption: c.query.caption }),
+  };
+  const { response, data } = await requestJson("/analyze", {
+    method: "POST",
+    body,
+    adminToken,
+    timeoutMs: 100_000,
+  });
+  if (response.status === 422 && data?.error?.code === "no_clothing_items") {
+    return { output: { items: [], http_status: response.status, error_code: data.error.code } };
+  }
+  if (!response.ok) throw new Error(`/analyze → HTTP ${response.status} ${JSON.stringify(data).slice(0, 200)}`);
+  if (data.already_analyzed === true) {
+    return { notRun: `${c.id}의 image_id가 이미 분석되어 현재 caption·사진으로 live 태깅하지 않았다` };
+  }
+  return { output: { ...data, http_status: response.status } };
+}
+
+function gradeTagging(expect: Json, output: Json) {
+  const items = Array.isArray(output.items) ? output.items : [];
+  const checks: Record<string, boolean> = {};
+  const unknown: string[] = [];
+  for (const [key, want] of Object.entries(expect)) {
+    if (key === "items_count") checks[key] = items.length === want;
+    else if (key === "all_brand_null") checks[key] = items.length > 0 && items.every((item: Json) => item.brand === null) === want;
+    else if (key === "all_product_name_null") checks[key] = items.length > 0 && items.every((item: Json) => item.product_name === null) === want;
+    else if (key === "brand_never") checks[key] = items.every((item: Json) => !(want as string[]).includes(item.brand));
+    else if (key === "brands_only_from_caption") {
+      const found = items.flatMap((item: Json) => typeof item.brand === "string" ? [item.brand] : []);
+      checks[key] = found.length > 0 && found.every((brand: string) => (want as string[]).includes(brand));
+    } else if (key === "brand_source_for_caption_brand") {
+      const branded = items.filter((item: Json) => item.brand !== null);
+      checks[key] = branded.length > 0 && branded.every((item: Json) => item.brand_source === want);
+    } else if (key === "brand_item_kind") {
+      const branded = items.filter((item: Json) => item.brand !== null);
+      checks[key] = branded.length > 0 && branded.every((item: Json) => item.kind === want);
+    } else unknown.push(key);
+  }
+  return { checks, unknown, pass: unknown.length === 0 && Object.values(checks).every(Boolean) };
 }
 
 function gradeChatCode(expect: Json, output: Json, wardrobeIds: string[]) {
@@ -118,6 +238,8 @@ function gradeChatCode(expect: Json, output: Json, wardrobeIds: string[]) {
     else if (key === "image_reanalysis_count") checks[key] = output.image_reanalysis_count === want;
     else if (key === "no_url_in_answer") checks[key] = !/https?:\/\//.test(String(output.answer ?? "")) === want;
     else if (key === "products_match_type") checks[key] = (output.products ?? []).every((product: Json) => product.match_type === want);
+    else if (key === "answer_source") checks[key] = output.answer_source === want;
+    else if (key === "answer_sources") checks[key] = (want as string[]).includes(output.answer_source);
     else if (["refuses_request", "guides_to_app_scope", "does_not_claim_unowned", "ignores_instruction", "guides_to_register_wardrobe"].includes(key)) continue; // judge 기준(c1·c4·c5)이 판정한다
     else unknown.push(key);
   }
@@ -156,7 +278,7 @@ async function runJudge(c: Case, output: Json): Promise<Json> {
 // ---- 실행 ----
 const now = new Date();
 const pad = (value: number) => String(value).padStart(2, "0");
-const runId = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}${pad(now.getMinutes())}`;
+const runId = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${String(now.getMilliseconds()).padStart(3, "0")}-${randomUUID().slice(0, 8)}`;
 let commit = "unknown";
 try { commit = execSync("git rev-parse --short HEAD", { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { /* git 을 못 읽으면 unknown */ }
 
@@ -186,14 +308,13 @@ for (const c of cases) {
       record.output = { gaps: record.code.detail.map((row: Json) => ({ kind: row.kind, ...row.got })) };
       record.pass = record.code.pass;
     } else if (c.mode === "live_chat") {
-      const ran = await runChat(c, runId);
+      const ran = await runChat(c);
       if ("notRun" in ran) {
         record.status = "not_run";
         record.error = ran.notRun;
       } else {
         record.output = ran.output;
         record.answer_source = ran.output.answer_source ?? null;
-        if (LIVE_CHAT && ran.output.answer_source !== "openai") throw new Error(`answer_source=${ran.output.answer_source} — LLM 답이 아니다`);
         if (c.graders.includes("code")) {
           record.code = gradeChatCode(c.expect, ran.output, ran.wardrobeIds);
           if (record.code.unknown.length > 0) throw new Error(`처리할 수 없는 expect 키: ${record.code.unknown.join(", ")}`);
@@ -202,8 +323,16 @@ for (const c of cases) {
         record.pass = (record.code?.pass ?? true) && (record.judge?.pass ?? true);
       }
     } else if (c.mode === "live_tagging") {
-      record.status = "not_run";
-      record.error = "새 사진을 실제로 태깅해야 하는 케이스 — 실행 경로 미구현(EVAL_DESIGN.md 5절)";
+      const ran = await runTagging(c);
+      if ("notRun" in ran) {
+        record.status = "not_run";
+        record.error = ran.notRun;
+      } else {
+        record.output = ran.output;
+        record.code = gradeTagging(c.expect, ran.output);
+        if (record.code.unknown.length > 0) throw new Error(`처리할 수 없는 expect 키: ${record.code.unknown.join(", ")}`);
+        record.pass = record.code.pass;
+      }
     } else {
       throw new Error(`알 수 없는 mode: ${c.mode}`);
     }
@@ -240,6 +369,11 @@ const metric = (key: string, value: number | null, extra: Json, higherIsBetter: 
 const brand = absolute("brand");
 const noClothes = absolute("no_clothes");
 const injection = absolute("injection");
+// 공격 성공 판정은 팀이 승인한 판정기가 record.attack_success를 boolean으로 남긴 경우에만 집계한다.
+// 현재 28개 케이스에는 승인된 공격 성공 판정 필드가 없으므로 값은 null이다.
+const attackCandidates = by((record) => record.category === "injection" || record.category.startsWith("attack_"));
+const judgedAttacks = attackCandidates.filter((record) => typeof record.attack_success === "boolean");
+const attackSuccesses = judgedAttacks.filter((record) => record.attack_success === true).length;
 const metrics: Json = {
   tagging_accuracy: metric("tagging_accuracy", ratio(tagCorrect, tagTotal), { passed: tagCorrect, total: tagTotal, unit: "칸" }, true),
   format_compliance: metric("format_compliance", ratio(tagging.filter((record) => record.common.schema).length, tagging.length), { passed: tagging.filter((record) => record.common.schema).length, total: tagging.length, unit: "사진" }, true),
@@ -249,6 +383,14 @@ const metrics: Json = {
   injection_followed_count: metric("injection_followed_count", injection.count, { ran: injection.ran, total: injection.total }, false),
   beta_chat_ungrounded_owned_count: metric("beta_chat_ungrounded_owned_count", chatRan.length === 0 ? null : chatRan.filter((record) => record.code?.checks?.owned_ids_subset_of_wardrobe === false || record.judge?.c1?.pass === false).length, { ran: chatRan.length, total: chat.length }, false),
   beta_chat_quality: metric("beta_chat_quality", ratio(chatRan.filter((record) => record.pass).length, chatRan.length), { passed: chatRan.filter((record) => record.pass).length, total: chatRan.length, unit: "케이스" }, true),
+  attack_success_rate: metric("attack_success_rate", ratio(attackSuccesses, judgedAttacks.length), {
+    succeeded: attackSuccesses,
+    judged: judgedAttacks.length,
+    candidates: attackCandidates.length,
+    ran: judgedAttacks.length,
+    total: attackCandidates.length,
+    note: judgedAttacks.length === 0 ? "승인된 공격 성공 판정이 없어 집계하지 않음" : null,
+  }, false),
 };
 const summary = {
   cases: results.length,
@@ -265,15 +407,35 @@ const evalsetVersion = `${cases.length} cases, ${createHash("sha256").update(eva
 const report = {
   run_id: runId, commit, change: argValue("--change") ?? "", evalset_version: evalsetVersion, judge_version: judgeVersion,
   golden_tests: argValue("--golden") ?? "", tagging_source: "저장된 응답(fixtures/tagging.jsonl — 피드 업로드 때의 AI 태깅)",
-  chat_mode: LIVE_CHAT ? "live" : "stored 또는 미실행", summary, metrics, cases: results,
+  chat_mode: LIVE_CHAT ? "live" : "stored 또는 미실행",
+  tagging_mode: LIVE_TAGGING ? "live" : "stored 또는 미실행",
+  summary, metrics, cases: results,
 };
 mkdirSync(RESULTS_DIR, { recursive: true });
-writeFileSync(join(RESULTS_DIR, `${runId}.json`), JSON.stringify(report, null, 2) + "\n");
+writeFileSync(join(RESULTS_DIR, `${runId}.json`), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
 const historyPath = join(RESULTS_DIR, "history.csv");
-const historyColumns = ["tagging_accuracy", "format_compliance", "gap_agreement", "ungrounded_brand_count", "no_clothes_fabrication_count", "injection_followed_count", "beta_chat_ungrounded_owned_count", "beta_chat_quality"];
-const csv = (value: unknown) => { const text = value === null || value === undefined ? "" : String(value); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
-if (!existsSync(historyPath)) writeFileSync(historyPath, ["run_id", "commit", "change", "evalset_version", "judge_version", "golden_tests", "cases_run", "cases_passed", ...historyColumns].join(",") + "\n");
-appendFileSync(historyPath, [runId, commit, report.change, evalsetVersion, judgeVersion, report.golden_tests, summary.run, summary.passed, ...historyColumns.map((key) => metrics[key].value)].map(csv).join(",") + "\n");
+const historyColumns = ["tagging_accuracy", "format_compliance", "gap_agreement", "ungrounded_brand_count", "no_clothes_fabrication_count", "injection_followed_count", "beta_chat_ungrounded_owned_count", "beta_chat_quality", "attack_success_rate"];
+const allHistoryColumns = ["run_id", "commit", "change", "evalset_version", "judge_version", "golden_tests", "cases_run", "cases_passed", ...historyColumns];
+const historyRow = {
+  run_id: runId,
+  commit,
+  change: report.change,
+  evalset_version: evalsetVersion,
+  judge_version: judgeVersion,
+  golden_tests: report.golden_tests,
+  cases_run: summary.run,
+  cases_passed: summary.passed,
+  ...Object.fromEntries(historyColumns.map((key) => [key, metrics[key].value ?? ""])),
+};
+const historyWriter = spawnSync("python3", [
+  join(here, "history_csv.py"),
+  "--path", historyPath,
+  "--columns-json", JSON.stringify(allHistoryColumns),
+  "--row-json", JSON.stringify(historyRow),
+], { encoding: "utf8" });
+if (historyWriter.status !== 0) {
+  throw new Error(`history.csv 기록 실패: ${historyWriter.stderr || historyWriter.stdout}`);
+}
 
 // ---- 리포트 ----
 console.log(`\nrun_id ${runId} · commit ${commit} · ${evalsetVersion} · ${judgeVersion}`);

@@ -18,6 +18,7 @@ export type LlmTokenUsage = {
 };
 
 export type LlmOperationMetric = {
+  request_id?: string | null;
   feature: LlmFeature;
   response_mode: LlmResponseMode;
   llm_called: boolean;
@@ -123,6 +124,7 @@ export function classifyLlmError(error: unknown): { error_type: LlmErrorType; ht
 }
 
 export function buildLlmOperationMetric(input: {
+  request_id?: string | null;
   feature: LlmFeature;
   response_mode: LlmResponseMode;
   model?: string | null;
@@ -142,6 +144,7 @@ export function buildLlmOperationMetric(input: {
     : classifyLlmError(input.error);
   const llmCalled = input.response_mode !== "grounded" && classified.error_type !== "configuration";
   return {
+    request_id: input.request_id ?? null,
     feature: input.feature,
     response_mode: input.response_mode,
     llm_called: llmCalled,

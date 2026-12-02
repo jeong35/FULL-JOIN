@@ -73,6 +73,11 @@ import {
   type LlmOperationMetric,
   type LlmTokenUsage,
 } from "../../../src/fulljoin/llm_observability.ts";
+import {
+  LlmTraceCollector,
+  traceSourceForHeaders,
+  type LlmRequestTraceRecord,
+} from "../../../src/fulljoin/llm_trace.ts";
 import { buildPhotoOutfits, findSubstitutes } from "../../../src/fulljoin/outfit.ts";
 import { extractProductMetadata, type ProductMetadata } from "../../../src/fulljoin/product_metadata.ts";
 import { styleImagePublishInputSchema, styleImageReviewInputSchema } from "../../../src/fulljoin/review.ts";
@@ -96,7 +101,8 @@ import { ANALYSIS_JSON_SCHEMA, ANALYSIS_SYSTEM_PROMPT } from "./generated_analys
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "authorization, apikey, content-type, x-admin-token, x-client-info",
+  "access-control-allow-headers": "authorization, apikey, content-type, x-admin-token, x-client-info, x-trace-source, x-trace-token",
+  "access-control-expose-headers": "x-request-id",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
 };
 
@@ -146,6 +152,47 @@ async function persistLlmMetric(db: SupabaseClient, metric: LlmOperationMetric):
     // 계측 저장 실패가 사용자 응답을 막지 않으며 원문 요청/응답을 로그로 남기지 않는다.
     console.error("LLM metric persistence failed", "unexpected_error");
   }
+}
+
+async function persistLlmTrace(db: SupabaseClient, trace: LlmRequestTraceRecord): Promise<void> {
+  try {
+    const { error } = await db.from("llm_request_traces").insert(trace);
+    if (error !== null) console.error("LLM trace persistence failed", error.code ?? "db_error");
+  } catch {
+    // 추적 저장 실패가 제품 응답을 막거나 원문을 로그에 남기게 하지 않는다.
+    console.error("LLM trace persistence failed", "unexpected_error");
+  }
+}
+
+function createRequestTrace(request: Request, feature: "style_tagging" | "chat", promptVersion: string): LlmTraceCollector {
+  return new LlmTraceCollector({
+    request_id: crypto.randomUUID(),
+    trace_source: traceSourceForHeaders({
+      requested_source: request.headers.get("x-trace-source"),
+      provided_token: request.headers.get("x-trace-token"),
+      expected_token: Deno.env.get("TRACE_SYNTHETIC_TOKEN") ?? null,
+    }),
+    feature,
+    prompt_version: promptVersion,
+    release_git_sha: releaseGitSha(),
+  });
+}
+
+async function finishRequestTrace(
+  db: SupabaseClient,
+  trace: LlmTraceCollector,
+  response: Response,
+  input: { safe_output?: Record<string, unknown>; model?: string | null; error_type?: string | null } = {},
+): Promise<Response> {
+  response.headers.set("x-request-id", trace.requestId);
+  if (trace.finished) return response;
+  const errorType = input.error_type ?? (response.ok ? null : `http_${response.status}`);
+  await persistLlmTrace(db, trace.finish({
+    safe_output: { http_status: response.status, ...(input.safe_output ?? {}) },
+    model: input.model ?? null,
+    error_type: errorType,
+  }));
+  return response;
 }
 
 function fallbackReason(error: unknown): "model_unavailable" | "timeout" | "invalid_output" | "configuration" | "unknown" {
@@ -562,6 +609,7 @@ async function requestOpenAiAnalysis(
     },
     body: JSON.stringify({
       model,
+      store: false,
       max_output_tokens: 2_000,
       input: [
         { role: "system", content: ANALYSIS_SYSTEM_PROMPT },
@@ -618,18 +666,39 @@ async function requestOpenAiAnalysis(
   };
 }
 
-async function handleAnalyze(request: Request, db: SupabaseClient): Promise<Response> {
-  if (request.method !== "POST") return apiError(405, "method_not_allowed", "지원하지 않는 요청 방식이에요");
-  if (!adminTokenIsValid(request)) return apiError(401, "admin_token_required", "분석 관리자 토큰을 확인해 주세요");
+async function handleAnalyze(request: Request, db: SupabaseClient, trace: LlmTraceCollector): Promise<Response> {
+  if (request.method !== "POST") {
+    trace.step("validate_request", "failure", { reason: "method_not_allowed" });
+    return apiError(405, "method_not_allowed", "지원하지 않는 요청 방식이에요");
+  }
+  if (!adminTokenIsValid(request)) {
+    trace.step("validate_request", "failure", { reason: "admin_token_required" });
+    return apiError(401, "admin_token_required", "분석 관리자 토큰을 확인해 주세요");
+  }
   const body = await bodyAsObject(request);
-  if (body === null) return apiError(400, "invalid_request", "요청 본문을 확인해 주세요");
+  if (body === null) {
+    trace.step("validate_request", "failure", { reason: "invalid_json" });
+    return apiError(400, "invalid_request", "요청 본문을 확인해 주세요");
+  }
   const input = analyzeInputSchema.safeParse(body);
   if (!input.success) {
+    trace.step("validate_request", "failure", { reason: "invalid_schema" });
     const field = input.error.issues[0]?.path[0];
     return apiError(400, "invalid_request", input.error.issues[0]?.message ?? "요청 값을 확인해 주세요", typeof field === "string" ? field : undefined);
   }
+  trace.setInput({
+    source: input.data.source,
+    permission: input.data.permission,
+    has_caption: (input.data.caption?.length ?? 0) > 0,
+    caption_length: input.data.caption?.length ?? 0,
+    source_reference_provided: input.data.source_url !== undefined && input.data.source_url !== null,
+    has_approved_style: input.data.approved_style !== undefined,
+    image_extension: input.data.image_path.split(".").at(-1)?.toLowerCase() ?? "unknown",
+  });
+  trace.step("validate_request", "success");
   const fileStem = input.data.image_path.split("/").at(-1)?.replace(/\.(jpe?g|png|webp)$/i, "");
   if (fileStem !== input.data.image_id) {
+    trace.step("validate_image_reference", "failure", { reason: "image_id_path_mismatch" });
     return apiError(400, "image_id_path_mismatch", "image_id와 사진 파일명이 같아야 해요", "image_path");
   }
 
@@ -642,33 +711,47 @@ async function handleAnalyze(request: Request, db: SupabaseClient): Promise<Resp
       .select("item_id,slot,kind,color,visual_fit,visibility,brand,product_name,brand_source")
       .eq("style_image_id", input.data.image_id).order("item_id");
     if (itemsError !== null) throw itemsError;
-    return json({ style_image: existing, items, already_analyzed: true });
+    trace.step("lookup_cached_analysis", "success", { cache_hit: true, item_count: items?.length ?? 0 });
+    return await finishRequestTrace(db, trace, json({ style_image: existing, items, already_analyzed: true }), {
+      safe_output: { already_analyzed: true, item_count: items?.length ?? 0, style_count: existing.style?.length ?? 0 },
+    });
   }
+  trace.step("lookup_cached_analysis", "success", { cache_hit: false });
 
   const { data: claimed, error: claimError } = await db.rpc("claim_style_image_analysis", {
     p_image_id: input.data.image_id,
   });
   if (claimError !== null) throw claimError;
   if (claimed !== true) {
+    trace.step("claim_analysis", "failure", { reason: "analysis_in_progress" });
     return apiError(409, "analysis_in_progress", "같은 사진을 이미 분석하고 있어요");
   }
+  trace.step("claim_analysis", "success");
 
   try {
     const { data: image, error: imageError } = await db.storage.from("feed-images").download(input.data.image_path);
     if (imageError !== null || image === null) {
+      trace.step("load_private_image", "failure", { reason: "not_found" });
       return apiError(404, "storage_image_not_found", "Storage에서 사진을 찾을 수 없어요", "image_path");
     }
     if (image.size === 0 || image.size > MAX_ANALYSIS_IMAGE_BYTES) {
+      trace.step("load_private_image", "failure", { reason: "invalid_size", image_bytes: image.size });
       return apiError(400, "invalid_image_size", "사진은 0바이트보다 크고 10MB 이하여야 해요", "image_path");
     }
     const mimeType = imageMimeType(image, input.data.image_path);
-    if (mimeType === null) return apiError(400, "invalid_image_type", "JPG, PNG 또는 WebP 사진만 분석할 수 있어요", "image_path");
+    if (mimeType === null) {
+      trace.step("load_private_image", "failure", { reason: "invalid_type", image_bytes: image.size });
+      return apiError(400, "invalid_image_type", "JPG, PNG 또는 WebP 사진만 분석할 수 있어요", "image_path");
+    }
+    trace.step("load_private_image", "success", { image_bytes: image.size, mime_type: mimeType });
 
     let result: Awaited<ReturnType<typeof requestOpenAiAnalysis>>;
     const llmStartedAt = performance.now();
     try {
       result = await requestOpenAiAnalysis(image, mimeType, input.data.caption ?? "");
+      trace.step("openai_analysis", "success", { item_count: result.analysis.items.length }, performance.now() - llmStartedAt);
       await persistLlmMetric(db, buildLlmOperationMetric({
+        request_id: trace.requestId,
         feature: "style_tagging",
         response_mode: "llm",
         model: result.model,
@@ -679,7 +762,10 @@ async function handleAnalyze(request: Request, db: SupabaseClient): Promise<Resp
         latency_ms: performance.now() - llmStartedAt,
       }));
     } catch (error) {
+      const classified = classifyLlmError(error);
+      trace.step("openai_analysis", "failure", { error_type: classified.error_type }, performance.now() - llmStartedAt);
       await persistLlmMetric(db, buildLlmOperationMetric({
+        request_id: trace.requestId,
         feature: "style_tagging",
         response_mode: "llm",
         model: configuredOpenAiModel("analysis"),
@@ -689,14 +775,30 @@ async function handleAnalyze(request: Request, db: SupabaseClient): Promise<Resp
         error,
         latency_ms: performance.now() - llmStartedAt,
       }));
-      console.error("OpenAI analysis failed", classifyLlmError(error).error_type);
-      return apiError(502, "analysis_failed", "AI 사진 분석에 실패했어요. 잠시 후 다시 시도해 주세요");
+      console.error("OpenAI analysis failed", classified.error_type);
+      return await finishRequestTrace(db, trace, apiError(502, "analysis_failed", "AI 사진 분석에 실패했어요. 잠시 후 다시 시도해 주세요"), {
+        model: configuredOpenAiModel("analysis"),
+        error_type: classified.error_type,
+      });
     }
     if (result.analysis.items.length === 0) {
-      return apiError(422, "no_clothing_items", "사진에서 옷을 찾지 못했어요");
+      trace.step("validate_analysis", "failure", { reason: "no_clothing_items", item_count: 0 });
+      return await finishRequestTrace(db, trace, apiError(422, "no_clothing_items", "사진에서 옷을 찾지 못했어요"), {
+        safe_output: { item_count: 0, style_count: result.analysis.style.length },
+        model: result.model,
+        error_type: "no_clothing_items",
+      });
     }
     const style = input.data.approved_style ?? result.analysis.style;
-    if (style.length === 0) return apiError(422, "style_not_found", "사진의 스타일을 정하지 못했어요");
+    if (style.length === 0) {
+      trace.step("validate_analysis", "failure", { reason: "style_not_found", item_count: result.analysis.items.length });
+      return await finishRequestTrace(db, trace, apiError(422, "style_not_found", "사진의 스타일을 정하지 못했어요"), {
+        safe_output: { item_count: result.analysis.items.length, style_count: 0 },
+        model: result.model,
+        error_type: "style_not_found",
+      });
+    }
+    trace.step("validate_analysis", "success", { item_count: result.analysis.items.length, style_count: style.length });
 
     const uploadedAt = new Date().toISOString();
     const items = result.analysis.items.map((item, index) => ({
@@ -716,15 +818,20 @@ async function handleAnalyze(request: Request, db: SupabaseClient): Promise<Resp
     const { error: saveError } = await db.rpc("save_style_image_analysis", { p_image: imageRow, p_items: items });
     if (saveError !== null) {
       console.error("Analysis persistence failed", saveError);
+      trace.step("persist_analysis", "failure", { reason: "database_error" });
       return apiError(422, "analysis_persistence_failed", saveError.message);
     }
-    return json({
+    trace.step("persist_analysis", "success", { item_count: items.length });
+    return await finishRequestTrace(db, trace, json({
       style_image: { ...imageRow, published: false },
       items,
       model: result.model,
       style_review_required: input.data.approved_style === undefined,
       already_analyzed: false,
-    }, 201);
+    }, 201), {
+      safe_output: { already_analyzed: false, item_count: items.length, style_count: style.length, published: false },
+      model: result.model,
+    });
   } finally {
     const { error: releaseError } = await db.rpc("release_style_image_analysis", {
       p_image_id: input.data.image_id,
@@ -1434,17 +1541,31 @@ async function handleChatHistory(
   });
 }
 
-async function handleChat(request: Request, db: SupabaseClient): Promise<Response> {
-  if (request.method !== "POST") return apiError(405, "method_not_allowed", "지원하지 않는 요청 방식이에요");
+async function handleChat(request: Request, db: SupabaseClient, trace: LlmTraceCollector): Promise<Response> {
+  if (request.method !== "POST") {
+    trace.step("validate_request", "failure", { reason: "method_not_allowed" });
+    return apiError(405, "method_not_allowed", "지원하지 않는 요청 방식이에요");
+  }
   const operationStartedAt = performance.now();
   const body = await bodyAsObject(request);
-  if (body === null) return apiError(400, "invalid_request", "요청 본문을 확인해 주세요");
+  if (body === null) {
+    trace.step("validate_request", "failure", { reason: "invalid_json" });
+    return apiError(400, "invalid_request", "요청 본문을 확인해 주세요");
+  }
   const input = chatInputSchema.safeParse(body);
   if (!input.success) {
+    trace.step("validate_request", "failure", { reason: "invalid_schema" });
     const field = input.error.issues[0]?.path[0];
     return apiError(400, "invalid_chat", input.error.issues[0]?.message ?? "질문을 확인해 주세요", typeof field === "string" ? field : undefined);
   }
   const requestId = input.data.request_id ?? crypto.randomUUID();
+  trace.setRequestId(requestId);
+  trace.setInput({
+    message_length: input.data.message.length,
+    history_messages: input.data.history?.length ?? 0,
+    has_style_image: input.data.style_image_id !== undefined && input.data.style_image_id !== null,
+  });
+  trace.step("validate_request", "success");
 
   const { data: wardrobe, error: wardrobeError } = await db.from("wardrobe_items")
     .select("id,slot,kind,color,visual_fit,material,pattern,seasons,details")
@@ -1452,6 +1573,7 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
     .order("id");
   if (wardrobeError !== null) throw wardrobeError;
   const chatWardrobe = (wardrobe ?? []) as ChatWardrobeItem[];
+  trace.step("load_wardrobe", "success", { wardrobe_items: chatWardrobe.length });
   const contextImageId = input.data.style_image_id ?? null;
   let legacy: ChatResponse | null = null;
   let contextItems: ChatItem[] = [];
@@ -1467,14 +1589,27 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
     if (imageError !== null) throw imageError;
     if (heartError !== null) throw heartError;
     if (itemsError !== null) throw itemsError;
-    if (styleImage === null) return apiError(404, "style_image_not_found", "해당 피드 사진을 찾을 수 없어요");
-    if (heart === null) return apiError(409, "heart_required", "저장한 사진만 대화 컨텍스트로 선택할 수 있어요");
-    if (items === null || items.length === 0) return apiError(409, "analysis_required", "저장된 사진 분석 결과가 없어요");
+    if (styleImage === null) {
+      trace.step("load_saved_analysis", "failure", { reason: "style_image_not_found" });
+      return apiError(404, "style_image_not_found", "해당 피드 사진을 찾을 수 없어요");
+    }
+    if (heart === null) {
+      trace.step("load_saved_analysis", "failure", { reason: "heart_required" });
+      return apiError(409, "heart_required", "저장한 사진만 대화 컨텍스트로 선택할 수 있어요");
+    }
+    if (items === null || items.length === 0) {
+      trace.step("load_saved_analysis", "failure", { reason: "analysis_required" });
+      return apiError(409, "analysis_required", "저장된 사진 분석 결과가 없어요");
+    }
     contextItems = items as ChatItem[];
     legacy = buildChatResponse(contextImageId, input.data.message, contextItems, chatWardrobe);
+    trace.step("load_saved_analysis", "success", { context_items: contextItems.length });
+  } else {
+    trace.step("load_saved_analysis", "skipped", { reason: "no_style_context" });
   }
 
   const actionIntents = classifyActionChatIntents(input.data.message, { hasSelectedPhoto: contextImageId !== null });
+  trace.step("classify_intent", "success", { action_intents: actionIntents, intent_count: actionIntents.length });
   const filters = extractChatFilters(input.data.message);
   const registeredSlots = new Set(chatWardrobe.map((item) => item.slot));
   const missingSlots = SLOTS.filter((slot) => !registeredSlots.has(slot));
@@ -1601,8 +1736,15 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
   const needsGeneralAdvice = actionChatRequiresLlm(actionIntents) || (legacy !== null && chatRequiresLlm(legacy.intents));
   const needsGroundedComposer = legacy !== null && !needsGeneralAdvice;
   const needsLlm = needsGeneralAdvice || needsGroundedComposer;
+  trace.step("build_grounded_response", "success", {
+    result_count: results.length,
+    product_count: products.length,
+    action_count: fallback.actions.length,
+    requires_llm: needsLlm,
+  });
   if (!needsLlm) {
     await persistLlmMetric(db, buildLlmOperationMetric({
+      request_id: trace.requestId,
       feature: "chat",
       response_mode: "grounded",
       prompt_version: CHAT_PROMPT_VERSION,
@@ -1610,16 +1752,30 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
       status: "grounded",
       latency_ms: performance.now() - operationStartedAt,
     }));
-    return await persistedChatResponse(db, input.data, fallback, "grounded");
+    trace.step("openai_chat", "skipped", { reason: "grounded_response" });
+    const response = await persistedChatResponse(db, input.data, fallback, "grounded");
+    return await finishRequestTrace(db, trace, response, {
+      safe_output: {
+        answer_source: "grounded",
+        answer_length: fallback.answer.length,
+        result_count: fallback.results.length,
+        product_count: fallback.products.length,
+        action_count: fallback.actions.length,
+        claimed_owned_count: fallback.claimed_owned_item_ids.length,
+      },
+    });
   }
   try {
+    const llmStartedAt = performance.now();
     const storedHistory = contextImageId === null ? [] : await recentChatContext(db, input.data.user_id, contextImageId);
     const result = await requestOpenAiChat({
       message: input.data.message,
       history: storedHistory.length > 0 ? storedHistory : input.data.history ?? [],
       ...(needsGroundedComposer ? { groundedAnswer: fallback.answer } : {}),
     });
+    trace.step("openai_chat", "success", { response_mode: needsGroundedComposer ? "composer" : "general_advice" }, performance.now() - llmStartedAt);
     await persistLlmMetric(db, buildLlmOperationMetric({
+      request_id: trace.requestId,
       feature: "chat",
       response_mode: "llm",
       model: result.model,
@@ -1637,9 +1793,23 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
         return { ...fallback, answer: updated.answer, message: updated.answer, answer_sections: updated.answer_sections };
       })()
       : { ...fallback, answer: result.answer, message: result.answer };
-    return await persistedChatResponse(db, input.data, llmResponse, "openai");
+    const response = await persistedChatResponse(db, input.data, llmResponse, "openai");
+    return await finishRequestTrace(db, trace, response, {
+      safe_output: {
+        answer_source: "openai",
+        answer_length: llmResponse.answer.length,
+        result_count: llmResponse.results.length,
+        product_count: llmResponse.products.length,
+        action_count: llmResponse.actions.length,
+        claimed_owned_count: llmResponse.claimed_owned_item_ids.length,
+      },
+      model: result.model,
+    });
   } catch (error) {
+    const classified = classifyLlmError(error);
+    trace.step("openai_chat", "failure", { error_type: classified.error_type }, performance.now() - operationStartedAt);
     await persistLlmMetric(db, buildLlmOperationMetric({
+      request_id: trace.requestId,
       feature: "chat",
       response_mode: "fallback",
       model: configuredOpenAiModel("chat"),
@@ -1650,8 +1820,20 @@ async function handleChat(request: Request, db: SupabaseClient): Promise<Respons
       latency_ms: performance.now() - operationStartedAt,
       fallback_reason: fallbackReason(error),
     }));
-    console.error("OpenAI chat failed; using grounded fallback", classifyLlmError(error).error_type);
-    return await persistedChatResponse(db, input.data, fallback, "fallback");
+    console.error("OpenAI chat failed; using grounded fallback", classified.error_type);
+    const response = await persistedChatResponse(db, input.data, fallback, "fallback");
+    return await finishRequestTrace(db, trace, response, {
+      safe_output: {
+        answer_source: "fallback",
+        answer_length: fallback.answer.length,
+        result_count: fallback.results.length,
+        product_count: fallback.products.length,
+        action_count: fallback.actions.length,
+        claimed_owned_count: fallback.claimed_owned_item_ids.length,
+      },
+      model: configuredOpenAiModel("chat"),
+      error_type: classified.error_type,
+    });
   }
 }
 
@@ -1889,6 +2071,11 @@ export default {
     const db = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
     const url = new URL(request.url);
     const path = routePath(url);
+    const requestTrace = path === "/analyze"
+      ? createRequestTrace(request, "style_tagging", ANALYSIS_PROMPT_VERSION)
+      : path === "/chat"
+        ? createRequestTrace(request, "chat", CHAT_PROMPT_VERSION)
+        : null;
 
     try {
       const authenticatedUserId = await authenticateUserRoute(request, url, path, db);
@@ -1902,7 +2089,10 @@ export default {
         });
       }
       if (path === "/beta-auth/login") return await handleBetaLogin(request, db, serviceRoleKey);
-      if (path === "/analyze") return await handleAnalyze(request, db);
+      if (path === "/analyze") {
+        const response = await handleAnalyze(request, db, requestTrace!);
+        return await finishRequestTrace(db, requestTrace!, response);
+      }
       if (path === "/wardrobe") return await handleWardrobe(request, url, db);
       if (path === "/style-preferences") return await handleStylePreferences(request, url, db);
       const wardrobeItemMatch = path.match(/^\/wardrobe\/([^/]+)$/);
@@ -1912,7 +2102,10 @@ export default {
       if (path === "/feed" && request.method === "GET") return await handleFeed(url, db);
       if (path === "/weather" && request.method === "GET") return await handleWeather(url);
       if (path === "/archive") return await handleArchive(request, url, db);
-      if (path === "/chat") return await handleChat(request, db);
+      if (path === "/chat") {
+        const response = await handleChat(request, db, requestTrace!);
+        return await finishRequestTrace(db, requestTrace!, response);
+      }
       if (path === "/chat/history") {
         if (authenticatedUserId === null) throw new AccessControlError(401, "authentication_required");
         if (!chatHistoryEnabled()) return apiError(501, "chat_history_unavailable", "사진별 대화 기록은 현재 베타에서 지원하지 않아요");
@@ -1947,10 +2140,16 @@ export default {
         const message = error.code === "user_id_mismatch"
           ? "인증된 사용자와 요청 사용자가 일치하지 않아요"
           : "로그인이 필요해요";
-        return apiError(error.status, error.code, message, "user_id");
+        const response = apiError(error.status, error.code, message, "user_id");
+        return requestTrace === null
+          ? response
+          : await finishRequestTrace(db, requestTrace, response, { error_type: error.code });
       }
       console.error(error);
-      return apiError(500, "internal_error", "서버에서 요청을 처리하지 못했어요");
+      const response = apiError(500, "internal_error", "서버에서 요청을 처리하지 못했어요");
+      return requestTrace === null
+        ? response
+        : await finishRequestTrace(db, requestTrace, response, { error_type: "internal_error" });
     }
   },
 };

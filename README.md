@@ -139,7 +139,8 @@ npm run check
 - 갭 분석·수용 기준 골든 계약 47개([`tests/harness/golden_cases.yaml`](tests/harness/golden_cases.yaml)), 서버 계약 테스트, 타입 검사를 한 번에 돌려요. AC9의 `classifyGap()` 케이스는 실제 구현을 실행하지만, 나머지 계약 예시의 통과만으로 해당 앱 기능 전체가 구현됐다는 뜻은 아닙니다. 마지막에 `fail 0`이 나오면 현재 연결된 검사는 통과예요.
 - AC9 검증 경로는 `tests/harness/golden_cases.yaml`의 기대값 → `tests/test_gap_analysis_golden.ts` 하니스 → `src/fulljoin/gap_analysis.ts`의 `classifyGap()` 순서다. 반환된 `result.gap_status`를 `expect_gap_status`와 비교하고, 일치한 옷장 ID와 금지 ID도 함께 검사한다.
 - 앱 코드 검사는 `cd mobile` 후 `npm run typecheck`, `npm run lint`예요.
-- 품질 측정(evals)은 `node --env-file-if-exists=.env evals/run_evals.ts --change "무엇을 바꿨는지" --golden "47/47 passed"`로 돌려요. 결과는 `evals/results/`에 실행마다 JSON 하나, 이력은 `evals/results/history.csv`에 한 줄씩 남아요.
+- 품질 측정(evals)은 `node --env-file-if-exists=.env evals/run_evals.ts --change "무엇을 바꿨는지" --golden "47/47 passed"`로 돌려요. 기본 실행은 오프라인 16개만 실행하고, `/analyze`와 JWT 챗봇 검증은 각각 `--live-tagging`, `--live-chat`을 명시해야 합니다. 결과는 `evals/results/`에 실행마다 충돌 없는 JSON 하나, 이력은 UTF-8 BOM 형식의 `evals/results/history.csv`에 한 줄씩 남아요. 필요한 비공개 입력과 환경변수는 [`evals/README.md`](evals/README.md)를 참고하세요.
+- 운영 LLM trace는 DB에 익명화해 저장하고 `npm run export:traces -- --source operational`로 `logs/trace.jsonl` 스냅샷을 만들 수 있습니다. 원문·사진·인증정보를 포함하지 않는 필드 계약과 synthetic 구분은 [`docs/LLMOPS_OBSERVABILITY.md`](docs/LLMOPS_OBSERVABILITY.md)를 따릅니다.
 - 작성지침의 표준 구조와 이름이 다른 파일: 테스트 하니스는 `tests/test_gap_analysis_golden.ts`·`tests/test_acceptance_contracts_golden.ts`(지침 예시는 `.py`), evals 러너는 `evals/run_evals.ts`(지침 예시는 `run_evals.py`)예요. 저장소가 TypeScript라 확장자만 달라요. judge(챗봇 채점)는 아직 실행 전이라 `evals/judge_labels.jsonl`은 없어요.
 
 ## 발견 → 정의 → 명세 (중간평가① 발표 순서)
