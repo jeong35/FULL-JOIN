@@ -8,7 +8,7 @@ import { NO_RECENT_WEAR, recentWear, wearPenalty, type RecentWear } from './rece
 import type { Plan } from './plans';
 import { heartStyleImage, type HeartState } from './store';
 import type { ArchiveImage, HeartItem, WardrobeItem } from './types';
-import { fitsTemp, needsOuter, type DayWeather } from './weather';
+import { fitsTemp, isFreezing, isPadding, needsOuter, type DayWeather } from './weather';
 
 export type OwnedPiece = Extract<OutfitPiece, { type: 'owned' }>;
 export type Match = '같은 옷' | '비슷한 옷' | '대신 입기';
@@ -48,8 +48,10 @@ export const RECENT_PHOTOS = 8;
 
 const SLOT_ORDER: readonly Slot[] = ['아우터', '상의', '원피스', '하의', '신발', '가방', '잡화'];
 
-function weatherFits(pieces: readonly OwnedPiece[], day: DayWeather | undefined): boolean {
+// 12/02: 영하인 날은 옷장에 패딩이 있으면 패딩을 입은 룩만 맞는 룩으로 본다.
+function weatherFits(pieces: readonly OwnedPiece[], day: DayWeather | undefined, hasPadding: boolean): boolean {
   if (day === undefined) return true;
+  if (isFreezing(day) && hasPadding && !pieces.some((piece) => isPadding(piece.wardrobeItem))) return false;
   return pieces.every((piece) => fitsTemp(piece.wardrobeItem, day));
 }
 
@@ -75,6 +77,8 @@ export function recommend(input: {
   tasteStyles?: readonly Style[];
   // 날짜별로 '입을래요'로 고른 룩과 지금 고른 날짜(11/27: 최근에 입은 옷은 뒤로).
   choices?: Readonly<Record<string, { lookId: string }>>;
+  // 날짜마다 오늘의 룩 맨 앞에 처음 보여 준 룩(12/02: 정하지 않았어도 어제 본 룩은 뒤로).
+  shown?: Readonly<Record<string, string>>;
   date?: string;
 }): Recommendation {
   const { archive, hearts, wardrobe, day, plan } = input;
@@ -83,6 +87,7 @@ export function recommend(input: {
   const looks: Look[] = [];
   const almost: AlmostLook[] = [];
   let pending = 0;
+  const hasPadding = wardrobe.some(isPadding);
   for (const image of [...archive].sort(bySaved)) {
     const heart = hearts[image.id];
     const result = heart?.result ?? null;
@@ -96,7 +101,10 @@ export function recommend(input: {
     const missing = outfit.pieces.filter((piece) => piece.type === 'missing');
     const styleMatch = styleMatches(image, styles);
     if (missing.length === 0 && owned.length >= 2) {
-      looks.push({ image, pieces: owned, weatherFit: weatherFits(owned, day), styleMatch });
+      // 12/02: 날씨를 알면 그날 기온에 맞는 사진 룩만 오늘의 룩으로(0°에 반소매 룩이 맨 앞에 나오던 것). 안 맞으면 옷장 조합으로 넘어간다.
+      const weatherFit = weatherFits(owned, day, hasPadding);
+      if (day !== undefined && !weatherFit) continue;
+      looks.push({ image, pieces: owned, weatherFit, styleMatch });
     } else if (missing.length === 1 && owned.length >= 1) {
       almost.push({ image, owned, missing: missing[0].item, pieces: outfit.pieces, styleMatch });
     }
@@ -109,7 +117,7 @@ export function recommend(input: {
     const items = lookId.split('+').map((id) => wardrobe.find((item) => item.id === id));
     return items.every((item): item is WardrobeItem => item !== undefined) ? items : null;
   };
-  const recent = input.choices !== undefined && input.date !== undefined ? recentWear(input.choices, input.date, itemsOf) : NO_RECENT_WEAR;
+  const recent = input.choices !== undefined && input.date !== undefined ? recentWear(input.choices, input.date, itemsOf, input.shown) : NO_RECENT_WEAR;
   const penalty = (look: Look) => wearPenalty(look.pieces.map((piece) => piece.wardrobeItem), look.image.id, recent);
   looks.sort((a, b) =>
     Number(b.weatherFit) - Number(a.weatherFit)

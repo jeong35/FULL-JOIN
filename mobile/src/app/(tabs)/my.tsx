@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
+import { PairToggle } from '@/components/ArtPager';
 import { GlassView } from '@/components/GlassView';
 import { PinIcon, RegionSheet } from '@/components/RegionSheet';
 import { TimeField } from '@/components/TimeField';
@@ -15,7 +16,8 @@ import { formatScheduledTime } from '@/data/notificationCore';
 import { clockLabel, firstReminderBase, NOTIFY_PLATFORM, scheduleFailText, SETTINGS_LOOK_ID, timeOf, trackScheduleResult, type ScheduleReason } from '@/data/reminder';
 import { LOGIN_ENABLED, logout, useSession } from '@/data/session';
 import { resetUserData } from '@/data/store';
-import { currentPositionRegion, useRegion } from '@/data/weather';
+import { setClosetSeason, setClosetView, useClosetSeason, useClosetView } from '@/data/wardrobePhotos';
+import { currentPositionRegion, seasonOfMonth, useRegion } from '@/data/weather';
 import { cancelRecommendationNotification, scheduleRecommendationNotification } from '@/data/webNotifications';
 import { colors, fonts, layout, radii } from '@/theme';
 
@@ -71,6 +73,8 @@ export default function MyScreen() {
 
         <ReminderCard userId={session?.userId ?? 'guest'} />
 
+        <ClosetViewCard />
+
         <GlassView radius={16} style={styles.list}>
           <Pressable
             onPress={() => {
@@ -96,6 +100,41 @@ export default function MyScreen() {
         <Text style={styles.soon}>저장한 사진은 아래 &apos;저장&apos; 탭에서 볼 수 있어요</Text>
       </ScrollView>
     </TabScreen>
+  );
+}
+
+// 마이 › 옷장 보기(12/01 은재 님 "옷 나오기 전에 뭐가 너무 긴 거 같아서 마이에서 그림이랑 사진 설정 … 그림이 먼저 보이게 … 계절도 선택하게").
+// 그림 | 사진은 옷장 · 코디 탭이 같이 쓰는 설정(처음은 그림). 계절은 옷장에만.
+const SEASON_MONTHS = { 봄: '3~5월', 여름: '6~8월', 가을: '9~11월', 겨울: '12~2월' } as const;
+
+function ClosetViewCard() {
+  const view = useClosetView();
+  const pick = useClosetSeason();
+  const season = seasonOfMonth();
+  return (
+    <GlassView radius={16} style={styles.card}>
+      <Text style={styles.sectionTitle}>옷장 보기</Text>
+      <View style={styles.rowBetween}>
+        <Text style={styles.settingLabel}>옷 보기</Text>
+        <PairToggle
+          label="옷 보기"
+          value={view}
+          options={[{ value: 'icon', label: '그림' }, { value: 'photo', label: '사진' }]}
+          onChange={setClosetView}
+        />
+      </View>
+      <View style={styles.rowBetween}>
+        <Text style={styles.settingLabel}>계절</Text>
+        <PairToggle
+          label="옷장에 보일 옷"
+          value={pick}
+          options={[{ value: 'all', label: '모든 계절' }, { value: 'now', label: `${season} 옷` }]}
+          onChange={setClosetSeason}
+        />
+      </View>
+      {/* 12/01 밤 "이 설명 한줄로": 좁은 폰에서도 한 줄. */}
+      <Text style={styles.caption} numberOfLines={1}>사진은 사진 넣은 옷만, {season}은 {SEASON_MONTHS[season]} 기준</Text>
+    </GlassView>
   );
 }
 
@@ -278,6 +317,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.line,
+  },
+  settingLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 14,
+    color: colors.text,
   },
   placeLabel: {
     fontFamily: fonts.medium,

@@ -5,6 +5,7 @@
 // - 아우터·신발·가방: 매일 같아도 그대로(보통 같은 코트를 계속 입는다).
 // - 완전히 같은 룩: 7일 안에는 다시 앞에 두지 않는다.
 // '입을래요'를 누르지 않은 날은 기록이 없으니 영향이 없다. 상의가 한 벌뿐이면 뒤로 밀려도 결국 그 옷이 나온다.
+// 12/02: 정하지 않아도 어제 오늘의 룩 맨 앞에 보여 준 룩(shownLooks.ts)은 오늘 뒤로 — 같은 룩은 크게, 그 상의는 조금, 하의는 더 조금.
 import { addDays } from './dates';
 import type { WardrobeItem } from './types';
 
@@ -13,9 +14,11 @@ export type RecentWear = {
   bottomDays: ReadonlyMap<string, readonly number[]>; // 옷 id → 입은 날(며칠 전) 목록, 3일 안
   lookDaysAgo: ReadonlyMap<string, number>; // 룩 id → 며칠 전, 7일 안
   hadYesterday: boolean; // 어제 입기로 한 룩이 있는지
+  shownLookId: string | null; // 어제 맨 앞에 보여 줬지만 입기로 정하지 않은 룩
+  shownIds: ReadonlySet<string>; // 그 룩의 옷 id
 };
 
-export const NO_RECENT_WEAR: RecentWear = { topDaysAgo: new Map(), bottomDays: new Map(), lookDaysAgo: new Map(), hadYesterday: false };
+export const NO_RECENT_WEAR: RecentWear = { topDaysAgo: new Map(), bottomDays: new Map(), lookDaysAgo: new Map(), hadYesterday: false, shownLookId: null, shownIds: new Set() };
 
 const TOP_DAYS = 3;
 const LOOK_DAYS = 7;
@@ -27,6 +30,7 @@ export function recentWear(
   choices: Readonly<Record<string, { lookId: string }>>,
   date: string,
   itemsOf: (lookId: string) => readonly WardrobeItem[] | null,
+  shown: Readonly<Record<string, string>> = {},
 ): RecentWear {
   const topDaysAgo = new Map<string, number>();
   const bottomDays = new Map<string, number[]>();
@@ -45,15 +49,19 @@ export function recentWear(
       else if (isBottomLike(item)) bottomDays.set(item.id, [...(bottomDays.get(item.id) ?? []), daysAgo]);
     }
   }
-  return { topDaysAgo, bottomDays, lookDaysAgo, hadYesterday };
+  const yesterdayShown = shown[addDays(date, -1)];
+  const shownLookId = yesterdayShown !== undefined && choices[addDays(date, -1)]?.lookId !== yesterdayShown ? yesterdayShown : null;
+  const shownIds = new Set(shownLookId === null ? [] : (itemsOf(shownLookId) ?? []).map((item) => item.id));
+  return { topDaysAgo, bottomDays, lookDaysAgo, hadYesterday, shownLookId, shownIds };
 }
 
 const TOP_PENALTY: Readonly<Record<number, number>> = { 1: 100, 2: 30, 3: 10 };
 
 // 작을수록 먼저 추천한다(0 = 최근에 입은 옷 없음).
 export function wearPenalty(items: readonly WardrobeItem[], lookId: string, recent: RecentWear): number {
-  let penalty = recent.lookDaysAgo.has(lookId) ? 200 : 0;
+  let penalty = recent.lookDaysAgo.has(lookId) || recent.shownLookId === lookId ? 200 : 0;
   for (const item of items) {
+    if (recent.shownIds.has(item.id)) penalty += isTopLike(item) ? 30 : isBottomLike(item) ? 15 : 0;
     const top = recent.topDaysAgo.get(item.id);
     if (top !== undefined) penalty += TOP_PENALTY[top] ?? 0;
     const bottom = recent.bottomDays.get(item.id);

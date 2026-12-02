@@ -12,12 +12,13 @@ import { errorMessage } from '@/data/api';
 import { completeChatAction } from '@/data/chatActionTracking';
 import { fitsForKind, kindLabel, SEASONS, type Color, type Kind, type Slot, type VisualFit } from '@/data/catalog';
 import { track } from '@/data/events';
-import { clearPhotoDraft, pickPhotos, removeCutItem, setAllCutItems, startPhotoBatch, updateCutItem, usePhotoDraft, withKind, type CutItem } from '@/data/photoAdd';
+import { clearPhotoDraft, cutItemAsWardrobe, pickPhotos, removeCutItem, setAllCutItems, startPhotoBatch, updateCutItem, usePhotoDraft, withKind, type CutItem } from '@/data/photoAdd';
 import { batchClock, savePhotoBatch } from '@/data/photoBatchCore';
 import { addWardrobeItemRecovering, removeWardrobeItems, useWardrobe } from '@/data/store';
 import type { Season } from '@/data/types';
 import { photoTint } from '@/data/photoColor';
 import { removeWardrobePhotos, setWardrobePhoto } from '@/data/wardrobePhotos';
+import { detailKey, lookForItem, option, specFor, useWardrobeArt, type AddItemSpec } from '@/data/wardrobeLook';
 import { colors, fonts, glass, layout } from '@/theme';
 
 // 사진으로 옷 추가 ③ 확인. 잘라 낸 옷마다 카드 한 장. 종류 · 색은 꼭, 핏 · 계절은 골라도 되고 안 골라도 된다.
@@ -62,6 +63,10 @@ export default function PhotoConfirmScreen() {
           color: item.colorName,
           visual_fit: item.fit,
           seasons: item.seasons,
+          // 12/02: 디테일 고르기에서 고른 모양 · 소재 · 무늬 등도 같이 넣는다.
+          ...(item.material !== undefined ? { material: item.material } : {}),
+          ...(item.pattern !== undefined ? { pattern: item.pattern } : {}),
+          ...(item.details !== undefined ? { details: item.details } : {}),
         }, knownIds);
         knownIds.add(saved.id);
         return saved;
@@ -246,6 +251,16 @@ function ItemCard({
 }) {
   const fits = item.slot !== null && item.kind !== null ? fitsForKind(item.slot, item.kind) : [];
   const name = item.kind === null ? '종류를 골라 주세요' : kindLabel(item.kind);
+  // 12/02 디테일(모양 · 소재 · 무늬 등): 옷 추가 화면(color-fit)을 이 옷 값으로 열어 고르고, 고른 것은 그림에도 바로 보인다.
+  const art = useWardrobeArt();
+  const asItem = cutItemAsWardrobe(item);
+  const spec = art !== null && item.slot !== null && item.kind !== null ? specFor(art, item.slot, item.kind) : undefined;
+  const look = art !== null && asItem !== null ? lookForItem(art, asItem) : null;
+  const detailText = detailSummary(spec, item);
+  const openDetails = () => {
+    if (item.slot === null || item.kind === null) return;
+    router.push({ pathname: '/add-item/color-fit', params: { slot: item.slot, kind: item.kind, draft: item.id } });
+  };
 
   function toggleSeason(season: Season) {
     updateCutItem(item.id, {
@@ -299,17 +314,45 @@ function ItemCard({
           <Chip key={season} label={season} on={item.seasons.includes(season)} disabled={locked} onPress={() => toggleSeason(season)} />
         ))}
       </Field>
+      {spec !== undefined && (
+        <Field label="디테일" wide>
+          <Chip label={detailText === null ? '고르기 ›' : `${detailText} ›`} on={detailText !== null} disabled={locked} onPress={openDetails} />
+        </Field>
+      )}
 
       {item.kind !== null && (
         <View style={styles.autoIcon}>
           <View style={styles.autoIconBox}>
-            <LookIcon look={null} kind={item.kind} color={item.colorName ?? undefined} fit={item.fit} size={30} tint={item.colorAuto ? photoTint(item.color, item.colorName) : null} />
+            <LookIcon look={look} kind={item.kind} color={item.colorName ?? undefined} fit={item.fit} size={30} tint={item.colorAuto ? photoTint(item.color, item.colorName) : null} />
           </View>
           <Text style={styles.autoIconText}>그림도 자동으로 만들어져요</Text>
         </View>
       )}
     </View>
   );
+}
+
+// 고른 디테일을 한 줄로('V넥 · 울 · 체크'). 화면에 보이는 이름으로(저장 값 '긴 털' → '양털'). 안 골랐으면 null.
+function detailSummary(spec: AddItemSpec | undefined, item: CutItem): string | null {
+  const labelOf = (title: string, value: string) => {
+    const group = spec?.groups.find((g) => detailKey(g.title) === title || g.title === title);
+    const found = group?.options.map(option).find((o) => o.v === value);
+    return found?.hide === true ? null : (found?.label ?? value);
+  };
+  const parts: string[] = [];
+  for (const [title, value] of Object.entries(item.details ?? {})) {
+    for (const v of Array.isArray(value) ? value : [value]) {
+      const label = typeof v === 'string' ? labelOf(title, v) : null;
+      if (label !== null) parts.push(label);
+    }
+  }
+  for (const m of item.material ?? []) {
+    const label = labelOf('소재', m);
+    if (label !== null) parts.push(label);
+  }
+  if (item.pattern) parts.push(item.pattern);
+  if (parts.length === 0) return null;
+  return parts.length > 3 ? `${parts.slice(0, 3).join(' · ')} 외 ${parts.length - 3}` : parts.join(' · ');
 }
 
 const MORE_ICONS = {
@@ -468,8 +511,9 @@ const styles = StyleSheet.create({
   fieldWide: {
     alignItems: 'flex-start',
   },
+  // 12/02 세 글자('디테일')도 한 줄에 들어가게 30 → 40.
   fieldLabel: {
-    width: 30,
+    width: 40,
     paddingTop: 5,
     fontFamily: fonts.regular,
     fontSize: 12.5,

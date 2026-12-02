@@ -11,7 +11,7 @@ import Svg, { Path } from 'react-native-svg';
 import { ArtPager, ViewToggle } from '@/components/ArtPager';
 import { GlassView } from '@/components/GlassView';
 import { LookChosenSheet } from '@/components/LookChosenSheet';
-import { MatchBadge, MatchLegend, WeatherIcon } from '@/components/LookParts';
+import { MatchBadge, MatchLegend, UmbrellaIcon, WeatherIcon } from '@/components/LookParts';
 import { PinIcon, RegionSheet } from '@/components/RegionSheet';
 import { Bone, BONE_ON_CARD, SkeletonPulse } from '@/components/Skeleton';
 import { TabIcon } from '@/components/TabIcon';
@@ -26,6 +26,7 @@ import type { Plan } from '@/data/plans';
 import { buildCombos, harmony, type Combo } from '@/data/combos';
 import { yesterdayTopNote } from '@/data/recentWear';
 import { saveRecommendationChoice, useRecommendationChoices } from '@/data/recommendChoices';
+import { recordShownLook } from '@/data/shownLooks';
 import { lookTips, matchOf, MAX_LOOKS, sortPieces, type Look } from '@/data/recommend';
 import { useSession } from '@/data/session';
 import { loadArchive, loadFeed, loadWardrobe, useFeedState } from '@/data/store';
@@ -36,6 +37,8 @@ import {
   hasPickedRegion,
   loadWeather,
   locateCurrentRegion,
+  needsUmbrella,
+  rainHoursLabel,
   setRegion,
   fitsTemp,
   tempDistance,
@@ -270,6 +273,14 @@ export default function RecommendScreen() {
     ? shownLook.pieces.map((piece) => piece.wardrobeItem)
     : shownClosetLooks.length > 0 ? shownClosetLooks[lookIndex % shownClosetLooks.length].items : [];
   const shownOuterId = shownItems.find((item) => item.slot === '아우터')?.id ?? null;
+  // 12/02: 오늘 맨 앞에 처음 보여 준 룩을 남긴다 — 내일은 (정하지 않았어도) 이 룩을 뒤로 보낸다.
+  // 날씨 · 옷장 · 저장 사진을 다 받은 뒤에만(받는 중에 잠깐 보인 룩을 남기지 않게), 옷을 골라 다시 만든 룩은 빼고.
+  const firstShownId = shownLook?.image.id ?? shownClosetLooks[0]?.id;
+  const settled = day !== undefined && view.pending === 0 && view.wardrobeStatus === 'ready' && view.archiveStatus === 'ready';
+  useEffect(() => {
+    if (selected !== today || !settled || anchor !== undefined || firstShownId === undefined) return;
+    recordShownLook(userId, today, firstShownId);
+  }, [selected, today, settled, anchor, firstShownId, userId]);
 
   return (
     <TabScreen
@@ -560,6 +571,9 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
   const now = isToday ? currentTemp(day) : day.max;
   const tip = weatherTip(day);
   const canOpen = day.hourly.length > 0;
+  // 12/01 비 오는 시각: 시간별 칸에 우산 + 비 올 확률, 아래 안내에 '14~18시에 비'(weatherTip).
+  // '시간별' 글 앞 우산은 넣었다가 뺐다 — 자리가 좁아 '체감 · 아침 · 낮' 줄이 두 줄로 넘어감.
+  const rainAt = rainHoursLabel(day);
   return (
     <GlassView flat radius={22} style={styles.weather}>
       <Text style={styles.weatherHeading}>{heading}</Text>
@@ -586,12 +600,26 @@ function WeatherCard({ date, isToday, status, source, day, plan, hourlyOpen, onT
       </Pressable>
       {hourlyOpen && canOpen && (
         <View style={styles.hourly}>
-          {day.hourly.slice(0, 7).map((hour, index) => (
-            <View key={hour.time} style={[styles.hourCell, index === 0 && isToday && styles.hourCellNow]}>
-              <Text style={[styles.hourLabel, index === 0 && isToday && styles.hourLabelNow]}>{index === 0 && isToday ? '지금' : `${Number(hour.time.slice(0, 2))}시`}</Text>
-              <Text style={styles.hourTemp}>{hour.temp}°</Text>
-            </View>
-          ))}
+          {day.hourly.slice(0, 7).map((hour, index) => {
+            const rain = needsUmbrella(hour);
+            return (
+              <View
+                key={hour.time}
+                accessibilityLabel={rain ? `${Number(hour.time.slice(0, 2))}시 ${hour.temp}도, 비 ${hour.pop}%` : undefined}
+                style={[styles.hourCell, rainAt !== null && styles.hourCellTall, rain && styles.hourCellRain, index === 0 && isToday && styles.hourCellNow]}>
+                <Text style={[styles.hourLabel, index === 0 && isToday && styles.hourLabelNow]}>{index === 0 && isToday ? '지금' : `${Number(hour.time.slice(0, 2))}시`}</Text>
+                <Text style={styles.hourTemp}>{hour.temp}°</Text>
+                {rain ? (
+                  <View style={styles.hourRain}>
+                    <UmbrellaIcon size={12} />
+                    <Text style={styles.hourPop}>{hour.pop}%</Text>
+                  </View>
+                ) : rainAt !== null ? (
+                  <View style={styles.hourRain} />
+                ) : null}
+              </View>
+            );
+          })}
         </View>
       )}
       <View style={styles.tip}>
@@ -1164,6 +1192,11 @@ const styles = StyleSheet.create({
   hourly: { flexDirection: 'row', gap: 2 },
   hourCell: { flex: 1, height: 46, borderRadius: 10, alignItems: 'center', justifyContent: 'center', gap: 1 },
   hourCellNow: { backgroundColor: colors.white, boxShadow: glass.selectedInnerShadow },
+  // 그날 비 오는 시각이 있으면 칸을 조금 키워 우산 줄을 둔다(비 없는 칸은 빈 줄로 높이만 맞춤).
+  hourCellTall: { height: 64 },
+  hourCellRain: { backgroundColor: colors.purpleTint },
+  hourRain: { height: 14, flexDirection: 'row', alignItems: 'center', gap: 1 },
+  hourPop: { fontFamily: fonts.bold, fontSize: 10, color: colors.textPurple },
   hourLabel: { fontFamily: fonts.regular, fontSize: 11, color: colors.textSecondary },
   hourLabelNow: { fontFamily: fonts.bold, color: colors.textPurple },
   hourTemp: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },

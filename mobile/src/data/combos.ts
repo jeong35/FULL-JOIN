@@ -3,11 +3,13 @@
 // 1) 자리: 상의+하의 또는 원피스(점프수트 포함), 쌀쌀한 날(아침 14° 이하)엔 겉옷, 있으면 신발·가방.
 // 2) 기온: 고른 날의 기온별 옷차림 표(weather.ts KIND_TEMP)에 맞는 옷만 같이 쓴다.
 // 3) 색: 포인트 색(뉴트럴이 아닌 색)은 한 가지까지. 같은 계열(예: 스카이블루+블루)은 한 가지로 본다.
+//    겉옷과 안에 입는 옷(상의·원피스)이 같은 색이면 뒤로(12/02 — 블랙 패딩 안에 블랙 니트처럼 한 덩어리로 보여서).
+// 4) 영하인 날 겉옷은 패딩(12/02, 옷장에 패딩이 있을 때).
 // 같은 입력에 같은 결과: 점수가 같으면 옷 id 순서로 정한다.
 import { kindLabel, type Color } from './catalog';
 import type { WardrobeItem } from './types';
 import { NO_RECENT_WEAR, wearPenalty, type RecentWear } from './recentWear';
-import { fitsTemp, needsOuter, seasonMismatch, type DayWeather } from './weather';
+import { fitsTemp, isFreezing, isPadding, needsOuter, seasonMismatch, type DayWeather } from './weather';
 
 // 어디에나 받쳐 입기 쉬운 색(데님 포함).
 const NEUTRALS: ReadonlySet<Color> = new Set<Color>([
@@ -76,6 +78,8 @@ export function harmony(items: readonly WardrobeItem[]): { score: number; tags: 
     tags.push('기본 뉴트럴');
     score += 1;
   }
+  // 겉옷과 안에 입는 옷이 같은 색이면 겉옷을 열어도 구분이 안 된다(무채색 포함) — 다른 색 겉옷이 있으면 그쪽으로.
+  if (sameOuterInner(items)) score -= 2;
   // 상의와 하의가 같은 색이면(무채색 제외) 한 덩어리로 보이기 쉽다.
   const top = main.find(isTop);
   const bottom = main.find(isBottom);
@@ -93,6 +97,15 @@ export function harmony(items: readonly WardrobeItem[]): { score: number; tags: 
   }
   return { score, tags };
 }
+
+// 겉옷과 안에 입는 옷(상의·원피스)이 같은 색인지(12/02).
+function sameOuterInner(items: readonly WardrobeItem[]): boolean {
+  const outerItem = items.find((item) => item.slot === '아우터');
+  const inner = items.find((item) => isTop(item) || isOnePiece(item));
+  return outerItem !== undefined && inner !== undefined && outerItem.color === inner.color;
+}
+// 순서를 정할 때 같은 색 겉옷·이너는 '어제 맨 앞에 본 상의'(30)보다 더 뒤로, '어제 입은 상의'(100)보다는 덜 뒤로.
+const SAME_COLOR_PENALTY = 40;
 
 // 조합 하나에 한 자리(겉옷·신발·가방)를 가장 잘 어울리는 옷으로 채운다. 맞는 옷이 없으면 그대로 둔다.
 function addBest(items: WardrobeItem[], candidates: readonly WardrobeItem[]): WardrobeItem[] {
@@ -130,7 +143,10 @@ export function buildCombos({ wardrobe, day, anchor, max = 6, maxUses = 2, recen
   const tops = pool.filter(isTop);
   const bottoms = pool.filter(isBottom);
   const onePieces = pool.filter(isOnePiece);
-  const outers = pool.filter((item) => item.slot === '아우터');
+  const fittingOuters = pool.filter((item) => item.slot === '아우터');
+  // 영하: 패딩이 있으면 패딩 중에서만 고른다.
+  const paddings = fittingOuters.filter(isPadding);
+  const outers = day !== undefined && isFreezing(day) && paddings.length > 0 ? paddings : fittingOuters;
   const shoes = pool.filter((item) => item.slot === '신발');
   const bags = pool.filter((item) => item.slot === '가방');
 
@@ -163,7 +179,7 @@ export function buildCombos({ wardrobe, day, anchor, max = 6, maxUses = 2, recen
     combos.push({ id: sorted.map((item) => item.id).join('+'), items: sorted, tags, score: result.score });
   }
   // 최근에 입은 옷이 적은 조합 → 그날 계절에 딱 맞게 고른 옷이 많은 조합(사계절 옷은 뒤로) → 어울림 점수 → id 순서(11/27).
-  const penalty = new Map(combos.map((combo) => [combo.id, wearPenalty(combo.items, combo.id, recent)]));
+  const penalty = new Map(combos.map((combo) => [combo.id, wearPenalty(combo.items, combo.id, recent) + (sameOuterInner(combo.items) ? SAME_COLOR_PENALTY : 0)]));
   const offSeason = new Map(combos.map((combo) => [combo.id, seasonOff(combo.items, day)]));
   combos.sort((a, b) => (penalty.get(a.id) ?? 0) - (penalty.get(b.id) ?? 0)
     || (offSeason.get(a.id) ?? 0) - (offSeason.get(b.id) ?? 0)

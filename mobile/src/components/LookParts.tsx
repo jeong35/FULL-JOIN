@@ -67,6 +67,22 @@ export function pieceNote(piece: OwnedPiece): string {
   return [mine.color, mine.visual_fit].filter(Boolean).join(' · ');
 }
 
+// ── 우산(시간별 날씨의 비 오는 시각, 12/01) ──
+export function UmbrellaIcon({ size = 16, color = colors.textPurple }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Path
+        d="M3 12a9 9 0 0 1 18 0c-1.2-1.1-3.3-1.1-4.5 0-1.2-1.1-3.3-1.1-4.5 0-1.2-1.1-3.3-1.1-4.5 0-1.2-1.1-3.3-1.1-4.5 0z"
+        fill={colors.white}
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+      />
+      <Path d="M12 3V2M12 12v6.5a2 2 0 0 1-4 0" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
 // ── 날씨 그림(선 그림) ──
 export function WeatherIcon({ sky, size = 56, color = colors.textPurple }: { sky: Sky; size?: number; color?: string }) {
   const sun = <><Circle cx="19" cy="17" r="6.5" fill="none" stroke={color} strokeWidth={1.8} /><Path d="M19 5.5v2.5M7.5 17H10M10.9 8.9l1.8 1.8M27.1 8.9l-1.8 1.8M30.5 17H28" stroke={color} strokeWidth={1.8} strokeLinecap="round" /></>;

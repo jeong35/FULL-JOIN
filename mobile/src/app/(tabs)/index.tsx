@@ -636,7 +636,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   logo: {
-    fontFamily: fonts.extraBold,
+    fontFamily: fonts.logo,
     fontSize: 26,
     letterSpacing: -0.5,
     color: colors.textPurple,
