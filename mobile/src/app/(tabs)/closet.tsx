@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { ViewToggle } from '@/components/ArtPager';
 import { ColorSwatch } from '@/components/ColorSwatch';
 import { HintBubble } from '@/components/HintBubble';
 import { BottomSheet } from '@/components/PhotoAddParts';
@@ -19,7 +18,8 @@ import { useHintOpen, useShowingHint } from '@/data/hints';
 import { pickPhotos, startPhotoBatch } from '@/data/photoAdd';
 import { loadArchive, loadWardrobe, removeWardrobeItems, useArchiveState, useWardrobeState } from '@/data/store';
 import type { Season, WardrobeItem } from '@/data/types';
-import { removeWardrobePhotos, setClosetView, useClosetView, useWardrobePhotos, type ClosetView, type WardrobePhoto } from '@/data/wardrobePhotos';
+import { removeWardrobePhotos, setClosetSeason, useClosetSeason, useClosetView, useWardrobePhotos, type ClosetView, type WardrobePhoto } from '@/data/wardrobePhotos';
+import { seasonOfMonth, wearsInSeason } from '@/data/weather';
 import { colors, fonts, layout, radii } from '@/theme';
 
 // 옷장 탭. 모양은 design/screens/22-tab-closet.html을 따른다. 옷은 서버(GET /wardrobe)에서 받고, 새로 넣은 옷이 맨 앞에 보인다.
@@ -46,7 +46,12 @@ export default function ClosetScreen() {
   const loading = wardrobeState.status === 'idle' || wardrobeState.status === 'loading';
   const [filter, setFilter] = useState<Filter>('전체');
   // 11/24 팀 결정 9번: 옷장 화면의 계절 표시(계절 거르기 칩, 옷 칸의 '사계절' 글)는 뺐다. 옷의 계절 값은 그대로 저장한다.
-  const season = '전체' as Season | '전체';
+  // 12/01 은재 님 "옷장에 지금 계절 옷만 볼 수 있으면" → "옷 나오기 전에 뭐가 너무 긴 거 같아서 마이에서":
+  // 옷장 위에는 아무것도 더하지 않고, 마이 › 옷장 보기에서 '그림 | 사진'(처음은 그림) · '모든 계절 | 겨울 옷'(지금 계절은 달로)을 고른다.
+  // 겨울 옷만 볼 때는 옷 칸 맨 아래에 '숨긴 옷 N벌 보기' — 겨울에 반팔을 새로 넣고 안 보여서 헷갈리지 않게.
+  const nowSeason = seasonOfMonth();
+  const seasonPick = useClosetSeason();
+  const season: Season | '전체' = seasonPick === 'now' ? nowSeason : '전체';
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
@@ -92,12 +97,12 @@ export default function ClosetScreen() {
   const tileWidth =
     (width - layout.screenPaddingX * 2 - GRID_COLUMN_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
   const visible = wardrobe.filter(
-    (item) =>
-      (filter === '전체' || item.slot === filter) &&
-      (season === '전체' || !item.seasons?.length || item.seasons.includes(season)),
+    (item) => (filter === '전체' || item.slot === filter) && (season === '전체' || wearsInSeason(item, season)),
   );
-  const emptyText =
-    season === '전체' ? '아직 등록한 옷이 없어요' : `${season}에 입는 ${filter === '전체' ? '옷' : filter}이 아직 없어요`;
+  const seasonCount = season === '전체' ? wardrobe.length : wardrobe.filter((item) => wearsInSeason(item, season)).length;
+  // 지금 부위 탭에서 계절 때문에 숨긴 옷 수.
+  const hiddenCount = season === '전체' ? 0 : wardrobe.filter((item) => (filter === '전체' || item.slot === filter) && !wearsInSeason(item, season)).length;
+  const emptyText = season === '전체' ? '아직 등록한 옷이 없어요' : `${season}에 입는 옷이 여기엔 없어요`;
 
   // '+ 옷 추가': 사진으로 넣을지, 직접 고를지 먼저 묻는다.
   function addItem() {
@@ -181,9 +186,11 @@ export default function ClosetScreen() {
       : `지울 옷을 골라 주세요 · ${selected.size}벌 골랐어요`
     : loading && wardrobe.length === 0
       ? '불러오는 중'
-      : photoCount > 0
-        ? `${wardrobe.length}벌 등록 · 사진 ${photoCount}벌`
-        : `${wardrobe.length}벌 등록`;
+      : season !== '전체'
+        ? `${wardrobe.length}벌 등록 · ${season} 옷 ${seasonCount}벌`
+        : photoCount > 0
+          ? `${wardrobe.length}벌 등록 · 사진 ${photoCount}벌`
+          : `${wardrobe.length}벌 등록`;
 
   return (
     <TabScreen
@@ -220,12 +227,6 @@ export default function ClosetScreen() {
         />
       )}
       <TextTabs options={FILTERS} value={filter} onChange={setFilter} pill />
-      {photoCount > 0 && (
-        <View style={styles.filterRow}>
-          <View style={styles.seasonScroll} />
-          <ViewToggle value={view} onChange={setClosetView} />
-        </View>
-      )}
       {actionError !== null && <Text style={styles.actionError}>{actionError}</Text>}
       {showSwipeHint && (
         <HintBubble
@@ -264,6 +265,11 @@ export default function ClosetScreen() {
               onOpen={() => router.push({ pathname: '/item/[id]', params: { id: item.id } })}
             />
           ))
+        )}
+        {hiddenCount > 0 && !editing && wardrobe.length > 0 && (
+          <Pressable onPress={() => setClosetSeason('all')} accessibilityRole="button" style={styles.hiddenMore}>
+            <Text style={styles.hiddenMoreText}>{season} 옷만 보는 중 · 숨긴 옷 {hiddenCount}벌 보기</Text>
+          </Pressable>
         )}
       </ScrollView>
 
@@ -625,12 +631,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.text,
   },
-  filterRow: {
-    flexDirection: 'row',
+  // 겨울 옷만 볼 때 옷 칸 맨 아래 한 줄(누르면 모든 계절로).
+  hiddenMore: {
+    width: '100%',
     alignItems: 'center',
-    gap: 8,
-    paddingRight: layout.screenPaddingX,
-    paddingBottom: 10,
+    paddingVertical: 14,
+  },
+  hiddenMoreText: {
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    color: colors.textPurple,
   },
   seasonScroll: {
     flexGrow: 1,

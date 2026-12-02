@@ -29,6 +29,7 @@ import {
 import { errorMessage, needsWardrobeUpdate, WARDROBE_UPDATE_MESSAGE, type NewWardrobeItem } from '@/data/api';
 import { completeChatAction, markChatActionNavigation } from '@/data/chatActionTracking';
 import { track } from '@/data/events';
+import { cutItemAsWardrobe, updateCutItem, usePhotoDraft } from '@/data/photoAdd';
 import { addWardrobeItem, replaceWardrobeItem, useWardrobe } from '@/data/store';
 import type { WardrobeItem } from '@/data/types';
 import { removeWardrobePhotos, setWardrobePhoto, useWardrobePhotos } from '@/data/wardrobePhotos';
@@ -67,12 +68,20 @@ import { colors, fonts, glass, layout } from '@/theme';
 export default function AddItemColorFitScreen() {
   // color·fit·from: 쇼핑몰에서 산 옷(from=purchase)이나 저장한 사진 속 옷(from=photo)을 넣을 때 미리 채우는 값(11/24 팀 결정 15·16번).
   // edit: 옷 자세히의 '고치기'(11/25) — 그 옷의 지금 값으로 채워 열고, 저장하면 그 옷을 고친다.
-  const params = useLocalSearchParams<{ slot?: string; kind?: string; color?: string; fit?: string; from?: string; edit?: string; action_id?: string; chat_action_type?: string }>();
+  // draft: 사진으로 옷 추가 ③ 확인에서 잘라 낸 옷 하나의 디테일 고르기(12/02) — 그 옷의 지금 값으로 채워 열고,
+  // '이대로 고르기'를 누르면 옷장에 넣지 않고 확인 화면의 그 옷 칸만 바꾼 뒤 돌아간다(넣기는 확인 화면에서 한꺼번에).
+  const params = useLocalSearchParams<{ slot?: string; kind?: string; color?: string; fit?: string; from?: string; edit?: string; draft?: string; action_id?: string; chat_action_type?: string }>();
   useEffect(() => {
     markChatActionNavigation(params.action_id, params.chat_action_type, 'wardrobe_add_color_fit');
   }, [params.action_id, params.chat_action_type]);
   const wardrobeList = useWardrobe();
   const editing = typeof params.edit === 'string' ? wardrobeList.find((item) => item.id === params.edit) : undefined;
+  const photoDraftState = usePhotoDraft();
+  const draftCut = typeof params.draft === 'string' ? photoDraftState.photos.flatMap((photo) => photo.items).find((item) => item.id === params.draft) : undefined;
+  const draftItem = draftCut === undefined ? null : cutItemAsWardrobe(draftCut);
+  const photoDraft = draftCut !== undefined && draftItem !== null
+    ? { item: draftItem, colorName: draftCut.colorName, colorAuto: draftCut.colorAuto }
+    : undefined;
   const slot = isSlot(params.slot) ? params.slot : null;
   const kind = slot !== null && isKindOfSlot(slot, params.kind) ? params.kind : null;
   const from = params.from === 'purchase' || params.from === 'photo' || params.from === 'chat' ? params.from : null;
@@ -103,7 +112,7 @@ export default function AddItemColorFitScreen() {
     );
   }
 
-  return <AddItemForm key={`${slot}-${kind}`} art={art} spec={spec} slot={slot} kind={kind} preset={editing ? { color: editing.color, fit: editing.visual_fit ?? undefined } : preset} from={from} editing={editing} actionId={params.action_id} chatActionType={params.chat_action_type} />;
+  return <AddItemForm key={`${slot}-${kind}`} art={art} spec={spec} slot={slot} kind={kind} preset={editing ? { color: editing.color, fit: editing.visual_fit ?? undefined } : preset} from={from} editing={editing} photoDraft={photoDraft} actionId={params.action_id} chatActionType={params.chat_action_type} />;
 }
 
 const COLOR_COLUMNS = 6;
@@ -186,7 +195,7 @@ function toggle(group: AddItemGroup, current: readonly string[], value: string):
   return current.includes(value) ? [] : [value];
 }
 
-function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, chatActionType }: {
+function AddItemForm({ art, spec, slot, kind, preset, from, editing, photoDraft, actionId, chatActionType }: {
   art: WardrobeArt;
   spec: AddItemSpec;
   slot: Slot;
@@ -194,15 +203,25 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
   preset: { color?: string; fit?: string };
   from: 'purchase' | 'photo' | 'chat' | null;
   editing?: WardrobeItem;
+  // 사진으로 옷 추가에서 잘라 낸 옷(12/02). colorName이 null이면 아직 색을 안 고른 것.
+  photoDraft?: { item: WardrobeItem; colorName: Color | null; colorAuto: boolean };
   actionId?: string;
   chatActionType?: string;
 }) {
   // 고치기에서 종류를 그대로 두면 모양·소재·계절까지 그 옷 값 그대로 연다(종류를 바꾸면 색·핏만 가져간다).
-  const sameKind = editing !== undefined && editing.slot === slot && editing.kind === kind;
+  // 사진으로 옷 추가의 디테일 고르기도 같은 방식으로 그 옷 값 그대로 연다.
+  const filled = editing ?? photoDraft?.item;
+  const sameKind = filled !== undefined && filled.slot === slot && filled.kind === kind;
   const photos = useWardrobePhotos();
   // 미리 채울 값은 그 칸에 실제로 있는 보기일 때만 고른 것으로 둔다.
   const [sel, setSel] = useState<Record<string, string[]>>(() => {
-    if (sameKind) return Object.fromEntries(Object.entries(selectionFromItem(spec, editing)).map(([title, values]) => [title, [...values]]));
+    if (sameKind) {
+      const fromItem = Object.fromEntries(Object.entries(selectionFromItem(spec, filled)).map(([title, values]) => [title, [...values]]));
+      const colorTitle = spec.groups.find((g) => g.role === 'color')?.title;
+      // 사진 속 옷인데 색을 아직 안 골랐으면 비워 둔다('기타'로 채우지 않게).
+      if (photoDraft !== undefined && photoDraft.colorName === null && colorTitle !== undefined) fromItem[colorTitle] = [];
+      return fromItem;
+    }
     const initial = initialSelection(spec);
     for (const group of spec.groups) {
       const value = group.role === 'color' ? preset.color : isFitGroup(group) ? preset.fit : undefined;
@@ -214,10 +233,10 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
     sameKind
       // 고치기: 그 옷에 실제로 들어 있던 칸만 '고른 것'으로 본다(안 고른 짜임 등은 그대로 안 고른 채로 — 그림이 안 바뀌게).
       ? spec.groups.filter((group) => group.role === 'color' || isFitGroup(group)
-        || (editing.details !== undefined && group.title in editing.details)
-        || (group.role === 'mat' && (editing.material?.length ?? 0) > 0)
-        || (group.title === '무늬' && (editing.pattern ?? null) !== null)
-        || (group.title === '계절' && (editing.seasons?.length ?? 0) > 0)).map((group) => group.title)
+        || (filled.details !== undefined && group.title in filled.details)
+        || (group.role === 'mat' && (filled.material?.length ?? 0) > 0)
+        || (group.title === '무늬' && (filled.pattern ?? null) !== null)
+        || (group.title === '계절' && (filled.seasons?.length ?? 0) > 0)).map((group) => group.title)
       : spec.groups.filter((group) => (group.role === 'color' && preset.color) || (isFitGroup(group) && preset.fit)).map((group) => group.title),
   ));
   const [open, setOpen] = useState(false);
@@ -284,6 +303,20 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
 
   async function save() {
     if (saving || color === null || blocked) return;
+    // 사진으로 옷 추가: 옷장에 넣지 않고 확인 화면의 그 옷 칸만 바꾼다(색을 그대로 두면 '사진 색' 표시도 그대로).
+    if (photoDraft !== undefined) {
+      updateCutItem(photoDraft.item.id, {
+        colorName: color,
+        colorAuto: photoDraft.colorAuto && color === photoDraft.colorName,
+        fit,
+        seasons: draft.seasons ?? [],
+        material: draft.material,
+        pattern: draft.pattern,
+        details: draft.details,
+      });
+      router.back();
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     if (editing !== undefined) {
@@ -331,8 +364,14 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <DetailHeader title={editing ? '옷 고치기' : '옷 추가'} onBack={() => router.back()} />
-      {editing === undefined && <ProgressSteps current={[2, 3]} />}
+      {editing === undefined && photoDraft === undefined && <ProgressSteps current={[2, 3]} />}
 
+      {photoDraft !== undefined && (
+        <InfoBar style={styles.picked}>
+          <Text style={styles.pickedLabel}>사진 속 옷</Text>
+          <Text style={styles.pickedValue} numberOfLines={1}>고른 값을 채웠어요. 디테일까지 골라 주세요</Text>
+        </InfoBar>
+      )}
       {from !== null && (
         <InfoBar style={styles.picked}>
           <Text style={styles.pickedLabel}>{from === 'purchase' ? '산 옷' : '사진 속 옷'}</Text>
@@ -341,14 +380,14 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
       )}
       <InfoBar
         style={styles.picked}
-        right={
+        right={photoDraft !== undefined ? undefined : (
           <SmallWhiteButton
             label="바꾸기"
             onPress={() => (editing !== undefined
               ? router.replace({ pathname: '/add-item/kind', params: { slot, edit: editing.id } })
               : from === null ? router.back() : router.replace({ pathname: '/add-item/kind', params: { slot } }))}
           />
-        }>
+        )}>
         <LookIcon look={look} kind={kind} color={color ?? undefined} fit={fit} size={34} />
         <Text style={styles.pickedLabel}>고른 것</Text>
         <Text style={styles.pickedValue} numberOfLines={1}>
@@ -458,7 +497,7 @@ function AddItemForm({ art, spec, slot, kind, preset, from, editing, actionId, c
           {saveError ?? (blocked ? WARDROBE_UPDATE_MESSAGE : summary)}
         </Text>
         <PrimaryButton
-          label={editing ? (saving ? '고치는 중…' : '고친 대로 저장') : saving ? '넣는 중…' : '옷장에 넣기'}
+          label={photoDraft !== undefined ? '이대로 고르기' : editing ? (saving ? '고치는 중…' : '고친 대로 저장') : saving ? '넣는 중…' : '옷장에 넣기'}
           onPress={save}
           disabled={color === null || blocked || saving}
         />

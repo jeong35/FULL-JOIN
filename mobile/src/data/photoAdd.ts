@@ -10,7 +10,7 @@ import { canCutoutInBrowser, cutoutInBrowser } from './cutoutWeb';
 import { colorsForKind, fitsForKind, type Color, type Kind, type Slot, type VisualFit } from './catalog';
 import { guessColor, jpegColor } from './photoColor';
 import { appendUniqueBatchValues, removeBatchValue } from './photoBatchCore';
-import type { Season } from './types';
+import type { Season, WardrobeItem } from './types';
 
 export const MAX_BOXES = 4;
 export const MAX_BATCH_PHOTOS = 4;
@@ -41,6 +41,11 @@ export type CutItem = {
   colorName: Color | null;
   fit: VisualFit | null;
   seasons: Season[];
+  // 더 자세히(모양 · 소재 · 무늬 · 짜임 등, 12/02 은재 님 "사진에서 옷장으로 저장할 때 디테일 수정이 안 돼"):
+  // 옷 추가 화면(color-fit?draft=)에서 고른 그대로. 종류를 바꾸면 그 종류에 없는 칸일 수 있어 비운다.
+  material?: WardrobeItem['material'];
+  pattern?: WardrobeItem['pattern'];
+  details?: WardrobeItem['details'];
   // 사진을 보고 앱이 채운 칸인지(사람이 고르면 false). 종류를 바꿀 때 사진 색을 다시 맞춰 볼지 정한다.
   colorAuto: boolean;
   // AI 태깅으로 종류까지 채웠는지.
@@ -185,7 +190,23 @@ export function withKind(item: CutItem, slot: Slot, kind: Kind): Partial<CutItem
   const fitOk = item.fit !== null && fitsForKind(slot, kind).includes(item.fit);
   const colorOk = item.colorName !== null && colorsForKind(kind).includes(item.colorName);
   const colorName = item.colorAuto ? (guessColor(item.color, kind) ?? item.colorName) : colorOk ? item.colorName : null;
-  return { slot, kind, colorName, fit: fitOk ? item.fit : null };
+  return { slot, kind, colorName, fit: fitOk ? item.fit : null, material: undefined, pattern: undefined, details: undefined };
+}
+
+// 옷 추가 화면(color-fit)에서 고치려고 잘라 낸 옷 하나를 옷장 옷 모양으로(id는 잘라 낸 옷 id 그대로).
+export function cutItemAsWardrobe(item: CutItem): WardrobeItem | null {
+  if (item.slot === null || item.kind === null) return null;
+  return {
+    id: item.id,
+    slot: item.slot,
+    kind: item.kind,
+    color: item.colorName ?? '기타',
+    visual_fit: item.fit,
+    material: item.material,
+    pattern: item.pattern,
+    seasons: item.seasons,
+    details: item.details,
+  };
 }
 
 function sizeOf(uri: string): Promise<{ width: number; height: number }> {

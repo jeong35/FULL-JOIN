@@ -19,9 +19,11 @@ export type WardrobePhoto = {
 };
 
 export type ClosetView = 'icon' | 'photo';
+// 옷장에 보일 옷: 전체 | 지금 계절 옷(12/01). 그림 · 사진처럼 기기에 기억한다.
+export type ClosetSeason = 'all' | 'now';
 
 const STORAGE_KEY = 'odit-wardrobe-photos-v1';
-type Account = { photos: Record<string, WardrobePhoto>; view: ClosetView };
+type Account = { photos: Record<string, WardrobePhoto>; view: ClosetView; season?: ClosetSeason };
 type Store = Record<string, Account>;
 
 const EMPTY_PHOTOS: Readonly<Record<string, WardrobePhoto>> = {};
@@ -119,4 +121,17 @@ export function setClosetView(view: ClosetView) {
   const account = accountOf(key);
   if (account.view === view) return;
   write({ ...store, [key]: { ...account, view } });
+}
+
+// 처음은 전체(옷을 넣자마자 안 보이면 놀라니까).
+export function useClosetSeason(): ClosetSeason {
+  const key = useSession()?.userId ?? 'guest';
+  return useSyncExternalStore(subscribe, () => store[key]?.season ?? 'all', () => 'all');
+}
+
+export function setClosetSeason(season: ClosetSeason) {
+  const key = accountKey();
+  const account = accountOf(key);
+  if ((account.season ?? 'all') === season) return;
+  write({ ...store, [key]: { ...account, season } });
 }

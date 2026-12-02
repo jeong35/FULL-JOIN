@@ -43,6 +43,9 @@ export default function RootLayout() {
     'Pretendard-Medium': require('../../assets/fonts/Pretendard-Medium.otf'),
     'Pretendard-SemiBold': require('../../assets/fonts/Pretendard-SemiBold.otf'),
     'Pretendard-Bold': require('../../assets/fonts/Pretendard-Bold.otf'),
+    // 12/01 은재 님 "글씨는 odit.만 돌려주시고요": 로고 'odit.'만 예전 글꼴(Noto Sans KR ExtraBold).
+    // 전체 파일은 6MB라 'o d i t .' 다섯 글자만 남긴 4KB 파일(assets/fonts/OditLogo-LICENSE.txt).
+    OditLogo: require('../../assets/fonts/OditLogo.ttf'),
   });
   // 웹은 글자 사이를 살짝 좁힌다(한글 UI 글꼴 기본 자간이 넓어 보이는 것). 앱(iOS · 안드로이드)은 글꼴 그대로.
   useEffect(() => {

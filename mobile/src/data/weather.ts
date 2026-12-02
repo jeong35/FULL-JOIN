@@ -477,6 +477,31 @@ export function seasonsFor(day: Pick<DayWeather, 'min' | 'max'>, tolerance = 2):
   return (Object.keys(SEASON_TEMP) as Season[]).filter((season) => t >= SEASON_TEMP[season][0] - tolerance && t <= SEASON_TEMP[season][1] + tolerance);
 }
 
+// ── 옷장 '지금 계절' 보기(12/01 은재 님 "옷장에 지금 계절 옷만 볼 수 있으면") ──
+// 지금 계절은 달로 정한다(저장 탭과 같은 기준: 봄 3~5월 · 여름 6~8월 · 가을 9~11월 · 겨울 12~2월).
+export function seasonOfMonth(date: Date = new Date()): Season {
+  const month = date.getMonth() + 1;
+  if (month >= 3 && month <= 5) return '봄';
+  if (month >= 6 && month <= 8) return '여름';
+  if (month >= 9 && month <= 11) return '가을';
+  return '겨울';
+}
+
+// 그 계절에 입는 옷인지. 사람이 고른 계절이 있으면 그대로, 없거나 처음 값 그대로면 오늘의 룩과 같은 종류 기온표로 본다.
+// 숨겨서 '옷이 없어졌다'고 느끼는 쪽이 더 나빠서, 기온표 끝은 3°씩 넉넉하게 본다(겨울 블라우스 · 여름 니트는 보임).
+// 기온표에 없는 옷(신발 · 가방 등)은 저장된 계절(처음 값 포함 — 샌들은 봄 · 여름)로, 계절도 없으면 늘 보인다.
+export function wearsInSeason(item: TempItem, season: Season, tolerance = 3): boolean {
+  const chosen = chosenSeasons(item);
+  if (chosen.length > 0) return chosen.includes(season);
+  const range = tempRangeOf(item);
+  if (range === undefined) {
+    const stored = item.seasons ?? [];
+    return stored.length === 0 || stored.includes(season);
+  }
+  const [low, high] = SEASON_TEMP[season];
+  return range[0] <= high + tolerance && range[1] >= low - tolerance;
+}
+
 // 사람이 고른 계절 중 그날과 안 맞는 계절 수. 0이면 그날에 딱 맞게 고른 옷, 사계절 옷은 여름(또는 겨울) 몫만큼 뒤로.
 // 계절을 안 고른 옷은 종류 기온표로 이미 그날에 맞춰 골랐으니 0.
 export function seasonMismatch(item: TempItem, day: Pick<DayWeather, 'min' | 'max'>): number {
@@ -487,6 +512,14 @@ export function seasonMismatch(item: TempItem, day: Pick<DayWeather, 'min' | 'ma
 }
 
 // 겉옷이 있어야 하는 날(아침이 쌀쌀함).
+// 영하(아침 최저가 0° 아래)인 날은 겉옷을 꼭 패딩으로(12/02 은재 님 "영하는 무조건 패딩 추천").
+// 경량패딩은 영하에 겉옷으로는 얇아서 뺀다. 패딩이 옷장에 없으면 원래대로 기온에 맞는 겉옷.
+const PADDINGS: ReadonlySet<string> = new Set(['숏패딩', '롱패딩']);
+export const isPadding = (item: Pick<WardrobeItem, 'slot' | 'kind'>) => item.slot === '아우터' && PADDINGS.has(item.kind);
+export function isFreezing(day: Pick<DayWeather, 'min'>): boolean {
+  return day.min < 0;
+}
+
 export function needsOuter(day: Pick<DayWeather, 'min'>): boolean {
   return day.min <= 14;
 }
@@ -514,12 +547,38 @@ export function outerLine(day: Pick<DayWeather, 'min' | 'max'>): string {
   return '겉옷 없이도 괜찮아요.';
 }
 
+// ── 비 오는 시간(12/01 은재 님 "날씨에서 몇시에 비오는지 비는 시간별 누르면 우산 보이게") ──
+// 우산이 필요한 시각: 하늘이 비 · 소나기 · 비/눈 · 눈이거나, 비 올 확률이 60% 이상(하루 '비 소식'과 같은 기준).
+export function needsUmbrella(hour: Pick<HourWeather, 'sky' | 'pop'>): boolean {
+  return hour.sky === '비' || hour.sky === '소나기' || hour.sky === '비/눈' || hour.sky === '눈' || hour.pop >= 60;
+}
+
+// 비 오는 시간 글: '14~18시', '10시 · 16~18시'. 시간별 칸(08~20시, 2시간 간격)에서 이어진 칸은 한 묶음.
+// 시간별 예보가 없는 날(중기예보)이나 08~20시에 비가 없으면 null.
+export function rainHoursLabel(day: Pick<DayWeather, 'hourly'>): string | null {
+  const groups: [number, number][] = [];
+  let open = false;
+  for (const hour of day.hourly) {
+    const at = Number(hour.time.slice(0, 2));
+    if (!needsUmbrella(hour)) {
+      open = false;
+      continue;
+    }
+    if (open) groups[groups.length - 1][1] = at;
+    else groups.push([at, at]);
+    open = true;
+  }
+  if (groups.length === 0) return null;
+  return groups.map(([from, to]) => (from === to ? `${from}시` : `${from}~${to}시`)).join(' · ');
+}
+
 export function weatherTip(day: DayWeather): WeatherTip {
   const gap = day.max - day.min;
   const outer = outerLine(day);
-  if (day.sky === '눈') return { title: '눈 소식', body: `눈이 와요. ${outer} 미끄럽지 않은 신발도 챙기세요.` };
+  const rainAt = rainHoursLabel(day);
+  if (day.sky === '눈') return { title: '눈 소식', body: `${rainAt !== null ? `${rainAt}에 ` : ''}눈이 와요. ${outer} 미끄럽지 않은 신발도 챙기세요.` };
   if (day.sky === '비' || day.sky === '소나기' || day.sky === '비/눈' || day.pop >= 60) {
-    return { title: `비 소식 · ${day.pop}%`, body: `비가 올 수 있어요. ${outer} 우산도 챙기세요.` };
+    return { title: `비 소식 · ${day.pop}%`, body: `${rainAt !== null ? `${rainAt}에 ` : ''}비가 올 수 있어요. ${outer} 우산도 챙기세요.` };
   }
   if (gap >= 10) return { title: `일교차 ${gap}°`, body: `아침엔 쌀쌀하고 낮엔 따뜻해요. ${outer}` };
   if (day.max <= 4) return { title: '많이 추워요', body: `하루 종일 추워요. ${outer}` };

@@ -50,6 +50,8 @@ export const fonts = {
   medium: `Pretendard-Medium${WEB_FALLBACK}`,
   bold: `Pretendard-SemiBold${WEB_FALLBACK}`,
   extraBold: `Pretendard-Bold${WEB_FALLBACK}`,
+  // 로고 'odit.' 전용(12/01, 예전 글꼴 Noto Sans KR ExtraBold의 다섯 글자). 웹은 받기 전까지 Pretendard로.
+  logo: Platform.OS === 'web' ? `OditLogo, Pretendard-Bold${WEB_FALLBACK}` : 'OditLogo',
 } as const;
 
 // 버튼 모서리 하나로(11/30 은재 님 "버튼을 통일했으면 좋겠어요" → "살짝 둥근 네모로 확정"): 모든 버튼 · 옷장 분류 알약은 모서리 12.

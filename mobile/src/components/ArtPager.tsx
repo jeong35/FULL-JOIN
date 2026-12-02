@@ -87,17 +87,34 @@ export function ItemArt({ item, photo, view, size }: { item: WardrobeItem; photo
 /** 보기 방식 고르기: 그림 | 사진. 옷장과 추천 탭이 같은 설정을 쓴다. */
 export function ViewToggle({ value, onChange, label = '옷 보기' }: { value: ClosetView; onChange: (view: ClosetView) => void; label?: string }) {
   return (
+    <PairToggle
+      label={label}
+      value={value}
+      options={[{ value: 'icon', label: '그림' }, { value: 'photo', label: '사진' }]}
+      onChange={onChange}
+    />
+  );
+}
+
+/** 회색 판 위 두 칸 고르기(그림 | 사진, 전체 | 겨울 옷). */
+export function PairToggle<T extends string>({ value, options, onChange, label }: {
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
     <View style={styles.toggle} accessibilityRole="radiogroup" accessibilityLabel={label}>
-      {(['icon', 'photo'] as const).map((v) => {
-        const on = v === value;
+      {options.map((option) => {
+        const on = option.value === value;
         return (
           <Pressable
-            key={v}
-            onPress={() => onChange(v)}
+            key={option.value}
+            onPress={() => onChange(option.value)}
             accessibilityRole="radio"
             accessibilityState={{ selected: on }}
             style={[styles.toggleItem, on && styles.toggleItemOn]}>
-            <Text style={[styles.toggleText, on && styles.toggleTextOn]}>{v === 'icon' ? '그림' : '사진'}</Text>
+            <Text style={[styles.toggleText, on && styles.toggleTextOn]}>{option.label}</Text>
           </Pressable>
         );
       })}
