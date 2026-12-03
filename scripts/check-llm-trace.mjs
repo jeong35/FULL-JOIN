@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 
 import { buildLlmOperationMetric } from "../src/fulljoin/llm_observability.ts";
-import { LlmTraceCollector, sanitizeTraceValue, traceSourceForHeaders } from "../src/fulljoin/llm_trace.ts";
+import { LlmTraceCollector, sanitizeTraceValue, syntheticEvaluationCaseId, traceSourceForHeaders } from "../src/fulljoin/llm_trace.ts";
 
 const syntheticToken = "synthetic-trace-token-123456789";
 assert.equal(traceSourceForHeaders({ requested_source: "synthetic", provided_token: syntheticToken, expected_token: syntheticToken }), "synthetic");
 assert.equal(traceSourceForHeaders({ requested_source: "synthetic", provided_token: "wrong", expected_token: syntheticToken }), "operational");
 assert.equal(traceSourceForHeaders({ requested_source: null, provided_token: null, expected_token: syntheticToken }), "operational");
+assert.equal(syntheticEvaluationCaseId({ trace_source: "synthetic", header_value: "i1" }), "i1");
+assert.equal(syntheticEvaluationCaseId({ trace_source: "operational", header_value: "i1" }), null);
+assert.equal(syntheticEvaluationCaseId({ trace_source: "synthetic", header_value: "../../private" }), null);
 
 const success = new LlmTraceCollector({
   request_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -17,6 +20,7 @@ const success = new LlmTraceCollector({
   now: new Date("2026-12-02T09:00:00.000Z"),
   started_at: 10,
 });
+success.setInput({ evaluation_case_id: "i2" });
 success.setInput({ message_length: 12, wardrobe_items: 2, raw_message: "do not store me" });
 success.step("validate_request", "success");
 success.step("openai_chat", "skipped", { reason: "grounded_response" }, 3);
@@ -28,6 +32,7 @@ assert.equal(successRecord.error, false);
 assert.equal(successRecord.trace_source, "synthetic");
 assert.equal(successRecord.latency_ms, 15);
 assert.equal(successRecord.safe_input.message_length, 12);
+assert.equal(successRecord.safe_input.evaluation_case_id, "i2");
 assert.equal(successRecord.safe_input.raw_message, "[REDACTED]");
 
 const failure = new LlmTraceCollector({

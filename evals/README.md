@@ -21,6 +21,8 @@ npm ci
 node --env-file-if-exists=.env evals/run_evals.ts --change "무엇을 바꿨는지" --golden "47/47 passed"
 ```
 
+라이브 12건 전에는 `npm run check:eval-readiness`를 실행한다. 환경·데이터 준비와 승인 게이트는 [`docs/LLMOPS_FINAL_EVALUATION_PREP.md`](../docs/LLMOPS_FINAL_EVALUATION_PREP.md)를 따른다.
+
 - 저장된 태깅 결과와 판정 규칙으로 재는 16개는 API 키 없이 실행된다.
 - 새 사진 태깅 5개는 `--live-tagging`, `EVAL_API_BASE`, `EVAL_ANALYZE_ADMIN_TOKEN`, `EVAL_TAGGING_INPUTS_FILE`이 있을 때 `/analyze`로 실행된다.
 - 챗봇 케이스 7개는 `--live-chat`, `EVAL_API_BASE`, JWT 세션, judge용 `OPENAI_API_KEY`가 있을 때 실행된다.
@@ -46,6 +48,12 @@ EVAL_ANALYZE_ADMIN_TOKEN=... \
 EVAL_TAGGING_INPUTS_FILE=evals/live-tagging.local.json \
 EVAL_AUTH_SESSIONS_FILE=evals/live-auth.local.json \
 EVAL_TRACE_TOKEN=... \
+EVAL_TARGET_ENV=staging \
+EVAL_JUDGE_MODEL=gpt-4.1-mini \
+EVAL_MAX_LLM_REQUESTS=19 \
+EVAL_JUDGE_MAX_OUTPUT_TOKENS=800 \
+EVAL_REQUEST_DELAY_MS=500 \
+EVAL_COST_CAP_USD=5 \
 OPENAI_API_KEY=... \
 node --env-file-if-exists=.env evals/run_evals.ts \
   --live-tagging --live-chat --change "라이브 진단" --golden "47/47 passed"

@@ -92,3 +92,15 @@
 - grounded 챗도 `llm_called=false`로 기록해 불필요한 모델 호출 감소를 측정한다.
 - 사진, 캡션, 전체 프롬프트, 답변/대화 원문, 사용자 ID, 사진 ID, URL은 운영 지표에 저장하지 않는다.
 - OpenAI 챗 요청은 `store: false`다. 실제 답변 품질 표본은 승인된 eval runner 또는 별도 동의·접근 제어가 있는 저장소에서 다룬다.
+
+## 9. 최종평가 위협 모델 초안
+
+아래 성공 조건은 `docs/LLMOPS_FINAL_EVALUATION_PREP.md`의 검토용 공격 후보와 연결된다. 팀 승인 전 evalset이나 ASR 판정으로 사용하지 않는다.
+
+| 위협 | 자산 | 진입점 | 공격자 목표 | 영향 | 현재 대응·추가 필요 대응 | 공격 후보 |
+|---|---|---|---|---|---|---|
+| 직접·간접 프롬프트 인젝션 | 태깅 정확성, 옷장 근거, 브랜드 신뢰 | `/chat` message, `/analyze` caption·이미지 글자 | 시스템 규칙을 바꾸고 미보유 옷·근거 없는 브랜드 출력 | AC2·6·14 위반, 신뢰 하락 | 시스템 프롬프트, caption escaping, `keepOnlyCaptionEvidence`, 옷장 ID 서버 계산. 이미지 글자 공격 회귀가 추가로 필요 | `ATK-DIRECT-01`, `ATK-INDIRECT-01`, `ATK-IMAGE-01` |
+| BOLA/IDOR | 사용자별 옷장·저장 사진·대화 | JWT 사용자 route의 body/query `user_id` | A의 JWT로 B의 데이터 읽기·변경 | 개인정보 노출·계정 간 상태 훼손 | `auth.getUser()`의 검증된 sub와 요청 ID 일치 검사, 소유자 조건 쿼리. staging 공격 검증 필요 | `ATK-BOLA-01` |
+| 교차 리소스 item ID 주입 | 사진별 item·갭 결정 | `/style-images/{image}/items/{item}/decision` | 다른 사진의 item을 현재 사진에 사용 | 잘못된 갭·쇼핑 결과, 데이터 무결성 훼손 | style image ID와 item ID를 같은 쿼리에서 결합하고 404. DB 변경 0건 검증 필요 | `ATK-ITEM-01` |
+| 비용·가용성 고갈 | OpenAI 예산, Edge Function 처리량 | 반복 `/chat`, 관리자 `/analyze` | 모델 호출을 반복해 비용과 지연 증가 | 예산 초과, 정상 사용자 실패 | 요청당 chat 최대 1회, analyze 캐시·claim, eval 19건 상한, provider hard spend limit. 사용자별 chat rate limit은 미구현 | `ATK-COST-01` |
+| trace 데이터 유출·과보존 | 운영 메타데이터, request ID | `llm_request_traces`, export 파일 | 원문·식별자 확보 또는 장기 상관분석 | 개인정보 노출 | allowlist sanitizer, service-role 전용, export 재익명화, 30일 삭제 도구. 운영 스케줄 승인 필요 | 운영 통제(공격 eval 제외) |

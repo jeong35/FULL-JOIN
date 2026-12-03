@@ -22,6 +22,9 @@ const CHAT_STORED_DIR = join(here, "fixtures", "chat"); // 저장된 챗봇 응�
 const RESULTS_DIR = argValue("--results-dir") ?? join(here, "results"); // 동작 확인용 실행은 다른 폴더로
 const API_BASE = (process.env.EVAL_API_BASE ?? "").replace(/\/+$/, "");
 const TRACE_TOKEN = process.env.EVAL_TRACE_TOKEN ?? "";
+const EVAL_MAX_LLM_REQUESTS = Number(process.env.EVAL_MAX_LLM_REQUESTS ?? "19");
+const EVAL_REQUEST_DELAY_MS = Number(process.env.EVAL_REQUEST_DELAY_MS ?? "500");
+const EVAL_JUDGE_MAX_OUTPUT_TOKENS = Number(process.env.EVAL_JUDGE_MAX_OUTPUT_TOKENS ?? "800");
 
 type Json = any;
 type Tag = { slot: string; kind: string; color: string | null; visual_fit: string | null; visibility: string };
@@ -48,6 +51,35 @@ function readOptionalJsonFile(pathValue: string | undefined): Json {
 
 const authSessions = readOptionalJsonFile(process.env.EVAL_AUTH_SESSIONS_FILE) as Record<string, EvalSession>;
 const taggingInputs = readOptionalJsonFile(process.env.EVAL_TAGGING_INPUTS_FILE) as Record<string, Json>;
+
+function boundedInteger(name: string, value: number, minimum: number, maximum: number): number {
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new Error(`${name} must be an integer between ${minimum} and ${maximum}`);
+  }
+  return value;
+}
+
+boundedInteger("EVAL_MAX_LLM_REQUESTS", EVAL_MAX_LLM_REQUESTS, 1, 19);
+boundedInteger("EVAL_REQUEST_DELAY_MS", EVAL_REQUEST_DELAY_MS, 0, 10_000);
+boundedInteger("EVAL_JUDGE_MAX_OUTPUT_TOKENS", EVAL_JUDGE_MAX_OUTPUT_TOKENS, 100, 2_000);
+
+const plannedLlmRequests =
+  (LIVE_TAGGING ? cases.filter((c) => c.mode === "live_tagging").length : 0) +
+  (LIVE_CHAT ? cases.filter((c) => c.mode === "live_chat").length : 0) +
+  (LIVE_CHAT ? cases.filter((c) => c.mode === "live_chat" && c.graders.includes("judge")).length : 0);
+if (plannedLlmRequests > EVAL_MAX_LLM_REQUESTS) {
+  throw new Error(`planned LLM request ceiling ${plannedLlmRequests} exceeds EVAL_MAX_LLM_REQUESTS=${EVAL_MAX_LLM_REQUESTS}`);
+}
+let consumedLlmRequests = 0;
+async function consumeLlmRequest(kind: "analysis" | "chat" | "judge", caseId: string): Promise<void> {
+  if (consumedLlmRequests >= EVAL_MAX_LLM_REQUESTS) {
+    throw new Error(`LLM request ceiling reached before ${kind}:${caseId}`);
+  }
+  consumedLlmRequests += 1;
+  if (EVAL_REQUEST_DELAY_MS > 0 && consumedLlmRequests > 1) {
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, EVAL_REQUEST_DELAY_MS));
+  }
+}
 
 function sessionForCase(caseId: string): EvalSession | null {
   const configured = authSessions[caseId];
@@ -108,6 +140,7 @@ async function requestJson(path: string, options: {
   body?: Json;
   accessToken?: string;
   adminToken?: string;
+  caseId?: string;
   timeoutMs?: number;
 } = {}): Promise<{ response: Response; data: Json }> {
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -117,6 +150,7 @@ async function requestJson(path: string, options: {
     headers["x-trace-source"] = "synthetic";
     headers["x-trace-token"] = TRACE_TOKEN;
   }
+  if (options.caseId) headers["x-eval-case-id"] = options.caseId;
   const response = await fetch(`${API_BASE}${path}`, {
     method: options.method ?? "POST",
     headers,
@@ -158,7 +192,7 @@ async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[] }
       request_id: randomUUID(),
       style_image_id: c.query.style_image_id,
       message: c.query.message,
-    }, { accessToken: session.access_token, timeoutMs: 60_000 });
+    }, { accessToken: session.access_token, caseId: c.id, timeoutMs: 60_000 });
     return { output, wardrobeIds };
   } finally {
     for (const wardrobeId of wardrobeIds) {
@@ -191,10 +225,12 @@ async function runTagging(c: Case): Promise<{ output: Json } | { notRun: string 
     ...configured,
     ...(c.query.caption === null ? { caption: undefined } : { caption: c.query.caption }),
   };
+  await consumeLlmRequest("analysis", c.id);
   const { response, data } = await requestJson("/analyze", {
     method: "POST",
     body,
     adminToken,
+    caseId: c.id,
     timeoutMs: 100_000,
   });
   if (response.status === 422 && data?.error?.code === "no_clothing_items") {
@@ -255,11 +291,12 @@ async function runJudge(c: Case, output: Json): Promise<Json> {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new Error("OPENAI_API_KEY 가 없다");
     const model = process.env.EVAL_JUDGE_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-4.1-mini";
+    await consumeLlmRequest("judge", c.id);
     const input = JSON.stringify({ question: c.query.message, wardrobe: c.query.wardrobe, answer: output.answer, claimed_owned_item_ids: output.claimed_owned_item_ids, category: c.category });
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model, store: false, input: [{ role: "system", content: judgeSystem }, { role: "user", content: input }] }),
+      body: JSON.stringify({ model, store: false, max_output_tokens: EVAL_JUDGE_MAX_OUTPUT_TOKENS, input: [{ role: "system", content: judgeSystem }, { role: "user", content: input }] }),
       signal: AbortSignal.timeout(60_000),
     });
     const payload: Json = await response.json();
@@ -308,6 +345,7 @@ for (const c of cases) {
       record.output = { gaps: record.code.detail.map((row: Json) => ({ kind: row.kind, ...row.got })) };
       record.pass = record.code.pass;
     } else if (c.mode === "live_chat") {
+      if (LIVE_CHAT) await consumeLlmRequest("chat", c.id);
       const ran = await runChat(c);
       if ("notRun" in ran) {
         record.status = "not_run";

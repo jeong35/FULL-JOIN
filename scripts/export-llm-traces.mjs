@@ -17,6 +17,11 @@ if (!["all", "operational", "synthetic"].includes(source)) {
 }
 const since = argValue("--since");
 if (since !== null && Number.isNaN(Date.parse(since))) throw new Error("--since must be an ISO date-time");
+const errorsOnly = args.includes("--errors-only");
+const requestId = argValue("--request-id");
+if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(requestId)) {
+  throw new Error("--request-id must be a UUID");
+}
 const outputPath = resolve(argValue("--output", "logs/trace.jsonl"));
 const supabaseUrl = process.env.SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -35,6 +40,8 @@ for (let from = 0; ; from += pageSize) {
     .range(from, from + pageSize - 1);
   if (source !== "all") query = query.eq("trace_source", source);
   if (since !== null) query = query.gte("requested_at", new Date(since).toISOString());
+  if (errorsOnly) query = query.eq("error", true);
+  if (requestId !== null) query = query.eq("request_id", requestId);
   const { data, error } = await query;
   if (error !== null) throw error;
   rows.push(...(data ?? []));

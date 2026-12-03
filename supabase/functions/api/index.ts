@@ -75,6 +75,7 @@ import {
 } from "../../../src/fulljoin/llm_observability.ts";
 import {
   LlmTraceCollector,
+  syntheticEvaluationCaseId,
   traceSourceForHeaders,
   type LlmRequestTraceRecord,
 } from "../../../src/fulljoin/llm_trace.ts";
@@ -97,11 +98,11 @@ import {
   type ShortBase,
   type WeatherResponse,
 } from "../../../src/fulljoin/weather.ts";
-import { ANALYSIS_JSON_SCHEMA, ANALYSIS_SYSTEM_PROMPT } from "./generated_analysis_contract.ts";
+import { ANALYSIS_JSON_SCHEMA, ANALYSIS_PROMPT_VERSION, ANALYSIS_SYSTEM_PROMPT } from "./generated_analysis_contract.ts";
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "authorization, apikey, content-type, x-admin-token, x-client-info, x-trace-source, x-trace-token",
+  "access-control-allow-headers": "authorization, apikey, content-type, x-admin-token, x-client-info, x-trace-source, x-trace-token, x-eval-case-id",
   "access-control-expose-headers": "x-request-id",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
 };
@@ -111,7 +112,6 @@ type JsonObject = Record<string, unknown>;
 const MAX_ANALYSIS_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_PRODUCT_PAGE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_OPENAI_MODEL = "gpt-4.1-mini-2025-04-14";
-const ANALYSIS_PROMPT_VERSION = "style-analysis-v1";
 const CHAT_PROMPT_VERSION = "chat-response-v3";
 const chatHistoryEnabled = () => Deno.env.get("CHAT_HISTORY_ENABLED") === "true";
 const CHAT_OUTPUT_JSON_SCHEMA = {
@@ -165,17 +165,24 @@ async function persistLlmTrace(db: SupabaseClient, trace: LlmRequestTraceRecord)
 }
 
 function createRequestTrace(request: Request, feature: "style_tagging" | "chat", promptVersion: string): LlmTraceCollector {
-  return new LlmTraceCollector({
+  const traceSource = traceSourceForHeaders({
+    requested_source: request.headers.get("x-trace-source"),
+    provided_token: request.headers.get("x-trace-token"),
+    expected_token: Deno.env.get("TRACE_SYNTHETIC_TOKEN") ?? null,
+  });
+  const trace = new LlmTraceCollector({
     request_id: crypto.randomUUID(),
-    trace_source: traceSourceForHeaders({
-      requested_source: request.headers.get("x-trace-source"),
-      provided_token: request.headers.get("x-trace-token"),
-      expected_token: Deno.env.get("TRACE_SYNTHETIC_TOKEN") ?? null,
-    }),
+    trace_source: traceSource,
     feature,
     prompt_version: promptVersion,
     release_git_sha: releaseGitSha(),
   });
+  const evaluationCaseId = syntheticEvaluationCaseId({
+    trace_source: traceSource,
+    header_value: request.headers.get("x-eval-case-id"),
+  });
+  if (evaluationCaseId !== null) trace.setInput({ evaluation_case_id: evaluationCaseId });
+  return trace;
 }
 
 async function finishRequestTrace(

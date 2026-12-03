@@ -75,6 +75,15 @@ export function traceSourceForHeaders(input: {
     : "operational";
 }
 
+export function syntheticEvaluationCaseId(input: {
+  trace_source: LlmTraceSource;
+  header_value: string | null;
+}): string | null {
+  if (input.trace_source !== "synthetic") return null;
+  const value = input.header_value?.trim() ?? "";
+  return /^[a-z0-9][a-z0-9_-]{0,31}$/u.test(value) ? value : null;
+}
+
 export class LlmTraceCollector {
   requestId: string;
   readonly traceSource: LlmTraceSource;
@@ -111,7 +120,7 @@ export class LlmTraceCollector {
   }
 
   setInput(value: Record<string, unknown>): void {
-    this.safeInput = safeObject(value);
+    this.safeInput = { ...this.safeInput, ...safeObject(value) };
   }
 
   step(name: string, status: LlmTraceStepStatus, detail: Record<string, unknown> = {}, latencyMs = 0): void {

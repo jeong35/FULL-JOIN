@@ -47,6 +47,7 @@ main과 운영 Edge Function에 다음 계측이 적용돼 있다. 운영 DB에�
 - 원문 대신 메시지·캡션 길이, 아이템·결과 개수, enum과 상태 코드만 포함한 `safe_input`·`safe_output`
 - 모델, 프롬프트 버전, release SHA, 전체 지연, 제한된 오류 분류
 - 일반 제품 요청은 `operational`, 전용 trace token을 검증한 로컬·staging 평가는 `synthetic`
+- synthetic 평가 요청은 검증된 `x-eval-case-id`를 `safe_input.evaluation_case_id`로 기록해 eval case와 request ID를 연결한다. operational 요청에서는 이 header를 기록하지 않는다.
 
 같은 `request_id`를 `llm_operation_metrics.request_id`에도 저장하므로 trace와 토큰·비용 지표를 연결할 수 있다. `public` 스키마의 두 테이블은 RLS를 켜고 `anon`·`authenticated` 권한을 전부 회수하며 service role만 읽고 쓴다.
 
@@ -55,9 +56,13 @@ Edge Function 파일 시스템은 영속 저장소로 사용하지 않는다. �
 ```bash
 npm run export:traces -- --source operational --since 2026-12-02T00:00:00+09:00 --output logs/trace.jsonl
 npm run export:traces -- --source synthetic --output /tmp/synthetic-trace.jsonl
+npm run export:traces -- --source operational --errors-only --output logs/trace.jsonl
+npm run export:traces -- --source operational --request-id <UUID> --output /tmp/trace-one.jsonl
 ```
 
 production migration과 export는 별도 승인을 받은 뒤 실행한다.
+
+보존 기간은 30일이다. `npm run prune:traces -- --days 30`은 대상 수만 확인하고, 별도 운영 승인 뒤 `--execute --confirm-30-day-policy`를 함께 준 경우에만 삭제한다.
 
 ## 집계
 
