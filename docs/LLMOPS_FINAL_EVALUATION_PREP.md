@@ -162,9 +162,16 @@ R1 한 건을 고른다면 `t6` 또는 `hc2`가 우선 후보다. 단, 실제 op
 
 ## 5. 승인 게이트
 
-현재까지 staging에는 trace schema와 30일 cron만 적용했다. 다음 항목은 여전히 팀 입력 또는 최종 승인을 기다린다.
+2026-12-03 staging 적용 상태:
 
-- staging Edge Function 배포와 secret 존재 확인
+- `20261202093726_llm_request_traces.sql`과 `20261203015348_llm_trace_retention_30_days.sql` 적용 및 원격 migration history 정렬 완료
+- `api` Function version 27 배포, `/health` release SHA `fd19ea62542b9b466e33a3f01095e2f0aee6d795` 확인
+- trace 0건, Auth 사용자 0명, style image 0건, Storage object 0건
+- staging secret 목록에는 OpenAI·분석 관리자·synthetic trace secret이 아직 없음
+
+다음 항목은 여전히 팀 입력 또는 최종 승인을 기다린다.
+
+- staging LLM·분석 관리자·synthetic trace secret 주입
 - 팀 소유 이미지의 Storage 복제
 - staging 평가 전용 계정 생성 및 JWT 발급(재사용 대상 계정이 현재 없음)
 - OpenAI project hard spend limit 5 USD 확인
