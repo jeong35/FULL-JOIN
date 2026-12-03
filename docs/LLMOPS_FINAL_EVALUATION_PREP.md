@@ -165,7 +165,7 @@ R1 한 건을 고른다면 `t6` 또는 `hc2`가 우선 후보다. 단, 실제 op
 2026-12-03 staging 적용 상태:
 
 - `20261202093726_llm_request_traces.sql`과 `20261203015348_llm_trace_retention_30_days.sql` 적용 및 원격 migration history 정렬 완료
-- `api` Function version 27 배포, `/health` release SHA `fd19ea62542b9b466e33a3f01095e2f0aee6d795` 확인
+- `api` Function version 27 배포, `/health` release SHA `fd19ea64d64c57c69397019269e68b6588f50e99` 확인
 - trace 0건, Auth 사용자 0명, style image 0건, Storage object 0건
 - staging secret 목록에는 OpenAI·분석 관리자·synthetic trace secret이 아직 없음
 
