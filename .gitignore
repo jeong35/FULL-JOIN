@@ -34,3 +34,4 @@ data/seed/style_images.jsonl
 
 # 라이브 eval의 JWT·Storage 입력(로컬/staging 전용)
 evals/live-*.json
+evals/*.local.json

@@ -101,7 +101,8 @@ for (const name of ["EVAL_ANALYZE_ADMIN_TOKEN", "EVAL_TRACE_TOKEN"]) {
   const value = required(name);
   if (value !== "" && value.length < 24) issues.push(`${name}: must be at least 24 characters`);
 }
-if (required("OPENAI_API_KEY").length < 20) issues.push("OPENAI_API_KEY: appears incomplete");
+const openAiApiKey = required("OPENAI_API_KEY");
+if (openAiApiKey !== "" && openAiApiKey.length < 20) issues.push("OPENAI_API_KEY: appears incomplete");
 required("EVAL_JUDGE_MODEL");
 
 const maxLlmRequests = positiveNumber("EVAL_MAX_LLM_REQUESTS", 19);

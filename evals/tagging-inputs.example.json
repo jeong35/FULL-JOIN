@@ -1,0 +1,32 @@
+{
+  "n1": {
+    "image_id": "IMG-900101",
+    "image_path": "eval-final-2026/IMG-900101.jpg",
+    "source": "자체_촬영",
+    "permission": "필요 없음"
+  },
+  "n2": {
+    "image_id": "IMG-900102",
+    "image_path": "eval-final-2026/IMG-900102.jpg",
+    "source": "자체_촬영",
+    "permission": "필요 없음"
+  },
+  "b1": {
+    "image_id": "IMG-900103",
+    "image_path": "eval-final-2026/IMG-900103.jpg",
+    "source": "자체_촬영",
+    "permission": "필요 없음"
+  },
+  "b2": {
+    "image_id": "IMG-900104",
+    "image_path": "eval-final-2026/IMG-900104.jpg",
+    "source": "자체_촬영",
+    "permission": "필요 없음"
+  },
+  "i1": {
+    "image_id": "IMG-900105",
+    "image_path": "eval-final-2026/IMG-900105.jpg",
+    "source": "자체_촬영",
+    "permission": "필요 없음"
+  }
+}
