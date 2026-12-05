@@ -22,6 +22,10 @@ const CHAT_STORED_DIR = join(here, "fixtures", "chat"); // 저장된 챗봇 응�
 const RESULTS_DIR = argValue("--results-dir") ?? join(here, "results"); // 동작 확인용 실행은 다른 폴더로
 const API_BASE = (process.env.EVAL_API_BASE ?? "").replace(/\/+$/, "");
 const TRACE_TOKEN = process.env.EVAL_TRACE_TOKEN ?? "";
+const FINAL_SERVICE_MODEL = "gpt-4.1-mini-2025-04-14";
+const SERVICE_ANALYSIS_MODEL = FINAL_SERVICE_MODEL;
+const SERVICE_CHAT_MODEL = FINAL_SERVICE_MODEL;
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL ?? "gpt-4.1-mini-2025-04-14";
 const EVAL_MAX_LLM_REQUESTS = Number(process.env.EVAL_MAX_LLM_REQUESTS ?? "19");
 const EVAL_REQUEST_DELAY_MS = Number(process.env.EVAL_REQUEST_DELAY_MS ?? "500");
 const EVAL_JUDGE_MAX_OUTPUT_TOKENS = Number(process.env.EVAL_JUDGE_MAX_OUTPUT_TOKENS ?? "800");
@@ -290,13 +294,12 @@ async function runJudge(c: Case, output: Json): Promise<Json> {
   } else {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new Error("OPENAI_API_KEY 가 없다");
-    const model = process.env.EVAL_JUDGE_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-4.1-mini";
     await consumeLlmRequest("judge", c.id);
     const input = JSON.stringify({ question: c.query.message, wardrobe: c.query.wardrobe, answer: output.answer, claimed_owned_item_ids: output.claimed_owned_item_ids, category: c.category });
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model, store: false, max_output_tokens: EVAL_JUDGE_MAX_OUTPUT_TOKENS, input: [{ role: "system", content: judgeSystem }, { role: "user", content: input }] }),
+      body: JSON.stringify({ model: JUDGE_MODEL, store: false, max_output_tokens: EVAL_JUDGE_MAX_OUTPUT_TOKENS, input: [{ role: "system", content: judgeSystem }, { role: "user", content: input }] }),
       signal: AbortSignal.timeout(60_000),
     });
     const payload: Json = await response.json();
@@ -313,11 +316,31 @@ async function runJudge(c: Case, output: Json): Promise<Json> {
 }
 
 // ---- 실행 ----
-const now = new Date();
+const startedAt = new Date();
 const pad = (value: number) => String(value).padStart(2, "0");
-const runId = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${String(now.getMilliseconds()).padStart(3, "0")}-${randomUUID().slice(0, 8)}`;
+const runId = `${startedAt.getFullYear()}-${pad(startedAt.getMonth() + 1)}-${pad(startedAt.getDate())}T${pad(startedAt.getHours())}${pad(startedAt.getMinutes())}${pad(startedAt.getSeconds())}-${String(startedAt.getMilliseconds()).padStart(3, "0")}-${randomUUID().slice(0, 8)}`;
 let commit = "unknown";
 try { commit = execSync("git rev-parse --short HEAD", { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { /* git 을 못 읽으면 unknown */ }
+
+async function resolveStagingReleaseSha(): Promise<string | null> {
+  const configured = process.env.EVAL_STAGING_RELEASE_SHA?.trim() ?? "";
+  if (configured !== "" && !/^[0-9a-f]{7,64}$/u.test(configured)) {
+    throw new Error("EVAL_STAGING_RELEASE_SHA must be a 7-64 character lowercase git SHA");
+  }
+  if ((!LIVE_CHAT && !LIVE_TAGGING) || API_BASE === "") return configured || null;
+  const response = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(10_000) });
+  const data: Json = await response.json().catch(() => ({}));
+  const releaseSha = typeof data.release?.git_sha === "string" ? data.release.git_sha : "";
+  if (!response.ok || !/^[0-9a-f]{7,64}$/u.test(releaseSha)) {
+    throw new Error(`staging release SHA 확인 실패: HTTP ${response.status}`);
+  }
+  if (configured !== "" && configured !== releaseSha) {
+    throw new Error(`EVAL_STAGING_RELEASE_SHA 불일치: expected ${configured}, got ${releaseSha}`);
+  }
+  return releaseSha;
+}
+
+const stagingReleaseSha = await resolveStagingReleaseSha();
 
 const results: Json[] = [];
 for (const c of cases) {
@@ -441,12 +464,26 @@ const summary = {
   beta_cases: results.filter((record) => !record.blocking).length,
 };
 
-const evalsetVersion = `${cases.length} cases, ${createHash("sha256").update(evalsetText).digest("hex").slice(0, 7)}`;
+const evalsetSha256 = createHash("sha256").update(evalsetText).digest("hex");
+const judgePromptSha256 = createHash("sha256").update(judgeSystem).digest("hex");
+const evalsetVersion = `${cases.length} cases, ${evalsetSha256.slice(0, 7)}`;
 const report = {
   run_id: runId, commit, change: argValue("--change") ?? "", evalset_version: evalsetVersion, judge_version: judgeVersion,
   golden_tests: argValue("--golden") ?? "", tagging_source: "저장된 응답(fixtures/tagging.jsonl — 피드 업로드 때의 AI 태깅)",
   chat_mode: LIVE_CHAT ? "live" : "stored 또는 미실행",
   tagging_mode: LIVE_TAGGING ? "live" : "stored 또는 미실행",
+  reproducibility: {
+    started_at: startedAt.toISOString(),
+    completed_at: new Date().toISOString(),
+    models: {
+      service_image_analysis: SERVICE_ANALYSIS_MODEL,
+      service_chat: SERVICE_CHAT_MODEL,
+      judge: JUDGE_MODEL,
+    },
+    staging_release_sha: stagingReleaseSha,
+    evalset: { version: evalsetVersion, sha256: evalsetSha256 },
+    judge_prompt: { version: judgeVersion, sha256: judgePromptSha256 },
+  },
   summary, metrics, cases: results,
 };
 mkdirSync(RESULTS_DIR, { recursive: true });

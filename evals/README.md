@@ -49,7 +49,7 @@ EVAL_TAGGING_INPUTS_FILE=evals/live-tagging.local.json \
 EVAL_AUTH_SESSIONS_FILE=evals/live-auth.local.json \
 EVAL_TRACE_TOKEN=... \
 EVAL_TARGET_ENV=staging \
-EVAL_JUDGE_MODEL=gpt-4.1-mini \
+EVAL_JUDGE_MODEL=gpt-4.1-mini-2025-04-14 \
 EVAL_MAX_LLM_REQUESTS=19 \
 EVAL_JUDGE_MAX_OUTPUT_TOKENS=800 \
 EVAL_REQUEST_DELAY_MS=500 \
@@ -63,6 +63,7 @@ node --env-file-if-exists=.env evals/run_evals.ts \
 - `EVAL_TRACE_TOKEN`이 서버의 `TRACE_SYNTHETIC_TOKEN`과 맞을 때만 trace가 `synthetic`으로 기록된다.
 - 기존 케이스에 `answer_source` 기대값이 있으면 그 값을 검사하고, 없으면 source만으로 실패시키지 않는다.
 - 승인된 공격 성공 판정이 아직 없으므로 `attack_success_rate`는 빈 값으로 기록한다. 케이스 통과 여부를 공격 성공 여부로 임의 변환하지 않는다.
+- 결과 JSON의 `reproducibility`에는 서비스 이미지 분석·챗봇·Judge 모델 ID, staging release SHA, evalset·Judge prompt 버전과 SHA-256, 실행 시작·완료 시각을 남긴다. 기존 `history.csv` 계약은 바꾸지 않는다.
 
 ## 실행 가능 상태 (2026-12-05)
 

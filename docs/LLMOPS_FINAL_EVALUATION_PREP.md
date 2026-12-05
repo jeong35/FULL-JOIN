@@ -55,7 +55,7 @@ IMG-050~052는 `fixtures/tagging.jsonl`의 사람 정답 `label_items` 9개를 �
 | `OPENAI_MODEL=gpt-4.1-mini-2025-04-14` | staging 사진 분석 모델 고정 | Edge Function Secret. 코드 기본값도 같지만 alias 변화를 막기 위해 명시 권장 |
 | `OPENAI_CHAT_MODEL=gpt-4.1-mini-2025-04-14` | staging 챗 모델 고정 | Edge Function Secret. 생략 시 `OPENAI_MODEL` 사용 |
 | `OPENAI_API_KEY` (로컬 `.env`) | 기존 judge 호출 | 기존 Judge용 OpenAI project key. 서버 키와 변수명은 같지만 저장 환경과 권한을 분리 |
-| `EVAL_JUDGE_MODEL` | Judge 모델 고정 | 기존 평가 환경의 현재 값을 그대로 명시 |
+| `EVAL_JUDGE_MODEL=gpt-4.1-mini-2025-04-14` | Judge 모델 고정 | 팀이 승인한 snapshot ID를 로컬 평가 셸에 명시 |
 | `EVAL_MAX_LLM_REQUESTS=19` | 5 analyze + 최대 7 chat + 7 judge의 보수적 상한 | 로컬 평가 셸 |
 | `EVAL_JUDGE_MAX_OUTPUT_TOKENS=800` | Judge 출력 상한 | 로컬 평가 셸 |
 | `EVAL_REQUEST_DELAY_MS=500` | 라이브 호출 사이 최소 간격 | 로컬 평가 셸 |
@@ -63,13 +63,13 @@ IMG-050~052는 `fixtures/tagging.jsonl`의 사람 정답 `label_items` 9개를 �
 
 `EVAL_COST_CAP_USD`는 preflight의 운영 확인값이며 API 사용량을 직접 차단하지 않는다. 실제 차단은 기존 Judge·staging 모델 전용 OpenAI project에서 hard spend limit를 켜야 한다. 평가 러너는 한 번의 실행에서 LLM 가능 요청을 최대 19건으로 제한하고 재시도하지 않는다. 서버는 analyze 2,000토큰·chat 500토큰, judge는 800토큰으로 출력을 제한한다.
 
-2026-12-05 digest 비교 결과 `EVAL_ANALYZE_ADMIN_TOKEN`↔`ANALYZE_ADMIN_TOKEN`, `EVAL_TRACE_TOKEN`↔`TRACE_SYNTHETIC_TOKEN`은 각각 일치한다. staging에는 `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_CHAT_MODEL`이 없고 로컬에는 Judge `OPENAI_API_KEY`가 없다. 로컬 `EVAL_JUDGE_MODEL=gpt-4.1-mini`는 설정했다. Secret 목록은 이름과 digest만 확인하며 실제 값은 출력하지 않는다.
+2026-12-05 최종 설정에서 staging `OPENAI_MODEL`·`OPENAI_CHAT_MODEL`과 로컬 `EVAL_JUDGE_MODEL`을 모두 `gpt-4.1-mini-2025-04-14`로 고정했다. `OPENAI_API_KEY`와 기존 관리자·trace Secret은 유지한다. Secret 목록은 이름과 digest만 확인하며 실제 값은 출력하지 않는다.
 
 설정 절차:
 
 1. 서버 키는 `full-join-staging` Dashboard의 Edge Functions → Secrets에 `OPENAI_API_KEY`로 저장한다. 같은 화면에서 `OPENAI_MODEL`과 `OPENAI_CHAT_MODEL`을 위 snapshot ID로 명시한다. 이 값들은 설정 즉시 Function에서 사용할 수 있으며 재배포는 필요하지 않다.
 2. CLI를 쓸 경우 저장소 밖 0600 임시 env 파일에 세 변수만 넣고 `npx supabase secrets set --env-file <보안 경로> --remote=ylbrssggfzuzyhgdhehu --yes`를 사용한다. 명령행 인자나 셸 기록에 키를 직접 쓰지 않는다.
-3. Judge 키는 gitignored 로컬 `.env`의 `OPENAI_API_KEY`에만 넣고 `EVAL_JUDGE_MODEL=gpt-4.1-mini`를 유지한다. Staging 서버 키를 로컬로 복사하지 않는다.
+3. Judge 키는 gitignored 로컬 `.env`의 `OPENAI_API_KEY`에만 넣고 `EVAL_JUDGE_MODEL=gpt-4.1-mini-2025-04-14`를 유지한다. Staging 서버 키를 로컬로 복사하지 않는다.
 4. `npx supabase secrets list --remote=ylbrssggfzuzyhgdhehu --output json`의 이름·digest와 로컬 digest만 비교한다. 키 원문은 출력하지 않는다.
 5. OpenAI Dashboard에서 서버/Judge 프로젝트의 월 hard spend limit를 각각 확인하되 평가 총상한은 5 USD를 넘지 않게 한다. `EVAL_COST_CAP_USD=5`는 확인용 assertion이지 provider 차단 설정을 대신하지 않는다.
 

@@ -103,7 +103,10 @@ for (const name of ["EVAL_ANALYZE_ADMIN_TOKEN", "EVAL_TRACE_TOKEN"]) {
 }
 const openAiApiKey = required("OPENAI_API_KEY");
 if (openAiApiKey !== "" && openAiApiKey.length < 20) issues.push("OPENAI_API_KEY: appears incomplete");
-required("EVAL_JUDGE_MODEL");
+const judgeModel = required("EVAL_JUDGE_MODEL");
+if (judgeModel !== "gpt-4.1-mini-2025-04-14") {
+  issues.push("EVAL_JUDGE_MODEL: must be gpt-4.1-mini-2025-04-14 for the approved final evaluation");
+}
 
 const maxLlmRequests = positiveNumber("EVAL_MAX_LLM_REQUESTS", 19);
 if (maxLlmRequests < 19) issues.push("EVAL_MAX_LLM_REQUESTS: 19 is required for all 12 live cases and 7 judges");

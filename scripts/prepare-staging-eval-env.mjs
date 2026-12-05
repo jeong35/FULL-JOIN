@@ -21,7 +21,7 @@ const lines = [
   "EVAL_REQUEST_DELAY_MS=500",
   "EVAL_COST_CAP_USD=5",
   "TRACE_RETENTION_DAYS=30",
-  "EVAL_JUDGE_MODEL=gpt-4.1-mini",
+  "EVAL_JUDGE_MODEL=gpt-4.1-mini-2025-04-14",
   "",
 ];
 writeFileSync(envPath, lines.join("\n"), { encoding: "utf8", flag: "wx", mode: 0o600 });
