@@ -83,14 +83,24 @@ const preferenceInputs = { A: ["미니멀"], B: ["스트릿"] };
 
 for (const label of ["A", "B"]) {
   const account = state.accounts[label];
-  if (account.seed === null) {
+  const wardrobe = await api(`/wardrobe?user_id=${encodeURIComponent(account.user_id)}`, { accessToken: account.session.access_token });
+  assert.equal(wardrobe.response.status, 200);
+  const expectedSeed = seedInputs[label];
+  const matchingSeeds = wardrobe.data.wardrobe_items.filter((item) =>
+    item.slot === expectedSeed.slot && item.kind === expectedSeed.kind && item.color === expectedSeed.color && item.visual_fit === expectedSeed.visual_fit);
+  if (matchingSeeds.length === 1 && wardrobe.data.wardrobe_items.length === 1) {
+    // The eval runner restores the logical seed through the authenticated API, so its generated DB id may change.
+    account.seed = { wardrobe_item_id: matchingSeeds[0].id };
+  } else if (wardrobe.data.wardrobe_items.length === 0) {
     const created = await api("/wardrobe", {
       method: "POST",
       accessToken: account.session.access_token,
-      body: { user_id: account.user_id, ...seedInputs[label] },
+      body: { user_id: account.user_id, ...expectedSeed },
     });
     if (created.response.status !== 201) throw new Error(`evaluation account ${label} wardrobe seed failed with HTTP ${created.response.status}`);
     account.seed = { wardrobe_item_id: created.data.wardrobe_item?.id ?? null };
+  } else {
+    throw new Error(`evaluation account ${label} wardrobe is contaminated; expected exactly one approved seed item`);
   }
   const preference = await api("/style-preferences", {
     method: "PUT",

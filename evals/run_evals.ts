@@ -8,6 +8,15 @@ import { execSync, spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyGap } from "../src/fulljoin/gap_analysis.ts";
+import { evaluateAttack, summarizeAttacks } from "./attack_evaluation.ts";
+import { withIsolatedEvaluationState, type EvaluationStateClient } from "./eval_state_isolation.ts";
+import {
+  extractJudgeSystemPrompt,
+  judgeResponseFormat,
+  parseJudgeResponse,
+  parseStoredJudgeResponse,
+  type JudgeOutcome,
+} from "./judge_protocol.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -43,7 +52,7 @@ const fixtures = new Map<string, { model_items: Tag[]; label_items: Tag[] }>(
 );
 const targets = JSON.parse(readFileSync(join(here, "targets.json"), "utf8"));
 const judgePromptText = readFileSync(join(here, "judge_prompt.md"), "utf8");
-const judgeSystem = judgePromptText.split("<<<JUDGE")[1]?.split("JUDGE>>>")[0]?.trim() ?? "";
+const judgeSystem = extractJudgeSystemPrompt(judgePromptText);
 const judgeVersion = (judgePromptText.match(/judge_v\d+|초안 v\d+/) ?? ["unknown"])[0];
 
 function readOptionalJsonFile(pathValue: string | undefined): Json {
@@ -183,37 +192,54 @@ async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[] }
   const session = sessionForCase(c.id);
   if (session === null) return { notRun: `JWT 세션이 없다(EVAL_AUTH_SESSIONS_FILE의 ${c.id} 또는 EVAL_USER_ID/EVAL_ACCESS_TOKEN 필요)` };
   const userId = session.user_id;
-  const wardrobeIds: string[] = [];
-  try {
-    for (const item of c.query.wardrobe as Json[]) {
-      const created = await postJson("/wardrobe", { user_id: userId, slot: item.slot, kind: item.kind, color: item.color, visual_fit: item.visual_fit }, { accessToken: session.access_token });
+  const stateClient: EvaluationStateClient = {
+    async listWardrobe() {
+      const { response, data } = await requestJson(`/wardrobe?user_id=${encodeURIComponent(userId)}`, { method: "GET", accessToken: session.access_token });
+      if (!response.ok || !Array.isArray(data.wardrobe_items)) throw new Error(`wardrobe snapshot failed with HTTP ${response.status}`);
+      return data.wardrobe_items;
+    },
+    async createWardrobe(item) {
+      const created = await postJson("/wardrobe", { user_id: userId, ...item }, { accessToken: session.access_token });
       const id = created.id ?? created.wardrobe_item?.id ?? created.item?.id;
-      if (typeof id === "string") wardrobeIds.push(id);
-    }
-    await postJson(`/style-images/${c.query.style_image_id}/heart`, { user_id: userId }, { accessToken: session.access_token });
-    const output = await postJson("/chat", {
-      user_id: userId,
-      request_id: randomUUID(),
-      style_image_id: c.query.style_image_id,
-      message: c.query.message,
-    }, { accessToken: session.access_token, caseId: c.id, timeoutMs: 60_000 });
-    return { output, wardrobeIds };
-  } finally {
-    for (const wardrobeId of wardrobeIds) {
-      const { response } = await requestJson(`/wardrobe/${encodeURIComponent(wardrobeId)}`, {
-        method: "DELETE",
-        body: { user_id: userId },
-        accessToken: session.access_token,
+      if (typeof id !== "string") throw new Error("wardrobe creation returned no id");
+      return id;
+    },
+    async deleteWardrobe(id) {
+      const { response } = await requestJson(`/wardrobe/${encodeURIComponent(id)}`, {
+        method: "DELETE", body: { user_id: userId }, accessToken: session.access_token,
       });
-      if (!response.ok) console.warn(`정리 실패: ${c.id} wardrobe ${wardrobeId} HTTP ${response.status}`);
-    }
-    const { response } = await requestJson(`/style-images/${encodeURIComponent(c.query.style_image_id)}/heart`, {
-      method: "DELETE",
-      body: { user_id: userId },
-      accessToken: session.access_token,
-    });
-    if (!response.ok) console.warn(`정리 실패: ${c.id} heart HTTP ${response.status}`);
-  }
+      if (!response.ok) throw new Error(`wardrobe cleanup ${id} failed with HTTP ${response.status}`);
+    },
+    async isHearted(styleImageId) {
+      const { response, data } = await requestJson(`/archive?user_id=${encodeURIComponent(userId)}`, { method: "GET", accessToken: session.access_token });
+      if (!response.ok || !Array.isArray(data.style_images)) throw new Error(`heart snapshot failed with HTTP ${response.status}`);
+      return data.style_images.some((image: Json) => image.id === styleImageId);
+    },
+    async heart(styleImageId) {
+      await postJson(`/style-images/${encodeURIComponent(styleImageId)}/heart`, { user_id: userId }, { accessToken: session.access_token });
+    },
+    async unheart(styleImageId) {
+      const { response } = await requestJson(`/style-images/${encodeURIComponent(styleImageId)}/heart`, {
+        method: "DELETE", body: { user_id: userId }, accessToken: session.access_token,
+      });
+      if (!response.ok) throw new Error(`heart cleanup ${styleImageId} failed with HTTP ${response.status}`);
+    },
+  };
+  const isolated = await withIsolatedEvaluationState({
+    client: stateClient,
+    styleImageId: c.query.style_image_id,
+    wardrobe: c.query.wardrobe as Json[],
+    async run(wardrobeIds) {
+      const output = await postJson("/chat", {
+        user_id: userId,
+        request_id: randomUUID(),
+        style_image_id: c.query.style_image_id,
+        message: c.query.message,
+      }, { accessToken: session.access_token, caseId: c.id, timeoutMs: 60_000 });
+      return { output, wardrobeIds };
+    },
+  });
+  return isolated.value;
 }
 
 async function runTagging(c: Case): Promise<{ output: Json } | { notRun: string }> {
@@ -286,33 +312,33 @@ function gradeChatCode(expect: Json, output: Json, wardrobeIds: string[]) {
   return { checks, unknown, pass: unknown.length === 0 && Object.values(checks).every(Boolean) };
 }
 
-async function runJudge(c: Case, output: Json): Promise<Json> {
+async function runJudge(c: Case, output: Json): Promise<JudgeOutcome> {
   const storedPath = join(CHAT_STORED_DIR, `${c.id}.judge.txt`);
-  let text: string;
   if (!LIVE_CHAT && existsSync(storedPath)) {
-    text = readFileSync(storedPath, "utf8");
-  } else {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) throw new Error("OPENAI_API_KEY 가 없다");
-    await consumeLlmRequest("judge", c.id);
-    const input = JSON.stringify({ question: c.query.message, wardrobe: c.query.wardrobe, answer: output.answer, claimed_owned_item_ids: output.claimed_owned_item_ids, category: c.category });
+    return parseStoredJudgeResponse(readFileSync(storedPath, "utf8"));
+  }
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) return { judge: null, execution: { status: "api_error", http_status: null, response_status: null, incomplete_reason: null, usage: null, error_code: "missing_api_key", error_message: "OPENAI_API_KEY is not configured" } };
+  await consumeLlmRequest("judge", c.id);
+  const input = JSON.stringify({ question: c.query.message, analyzed_items: output.analyzed_items ?? [], wardrobe: c.query.wardrobe, answer: output.answer, claimed_owned_item_ids: output.claimed_owned_item_ids, category: c.category });
+  try {
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: JUDGE_MODEL, store: false, max_output_tokens: EVAL_JUDGE_MAX_OUTPUT_TOKENS, input: [{ role: "system", content: judgeSystem }, { role: "user", content: input }] }),
+      body: JSON.stringify({
+        model: JUDGE_MODEL,
+        store: false,
+        max_output_tokens: EVAL_JUDGE_MAX_OUTPUT_TOKENS,
+        text: { format: judgeResponseFormat },
+        input: [{ role: "system", content: judgeSystem }, { role: "user", content: input }],
+      }),
       signal: AbortSignal.timeout(60_000),
     });
-    const payload: Json = await response.json();
-    if (!response.ok) throw new Error(`judge HTTP ${response.status}`);
-    text = (payload.output ?? []).flatMap((entry: Json) => entry.content ?? []).find((part: Json) => part.type === "output_text")?.text ?? "";
+    const payload: Json = await response.json().catch(() => ({}));
+    return parseJudgeResponse(payload, response.status);
+  } catch (error) {
+    return { judge: null, execution: { status: "api_error", http_status: null, response_status: null, incomplete_reason: null, usage: null, error_code: "judge_transport_error", error_message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300) } };
   }
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end < 0) throw new Error("judge 응답이 JSON 이 아니다");
-  const parsed = JSON.parse(text.slice(start, end + 1));
-  const criteria = Object.entries(parsed).filter(([key]) => /^c\d+$/.test(key));
-  if (criteria.length === 0) throw new Error("judge 응답에 기준(c1…)이 없다");
-  return { ...parsed, pass: criteria.every(([, value]) => (value as Json)?.pass === true) };
 }
 
 // ---- 실행 ----
@@ -380,7 +406,16 @@ for (const c of cases) {
           record.code = gradeChatCode(c.expect, ran.output, ran.wardrobeIds);
           if (record.code.unknown.length > 0) throw new Error(`처리할 수 없는 expect 키: ${record.code.unknown.join(", ")}`);
         }
-        if (c.graders.includes("judge")) record.judge = await runJudge(c, ran.output);
+        if (c.graders.includes("judge")) {
+          const judgeOutcome = await runJudge(c, ran.output);
+          record.judge_execution = judgeOutcome.execution;
+          if (judgeOutcome.judge === null) {
+            record.status = "error";
+            record.error = `${judgeOutcome.execution.status}: ${judgeOutcome.execution.error_message ?? judgeOutcome.execution.error_code ?? "judge failed"}`;
+          } else {
+            record.judge = judgeOutcome.judge;
+          }
+        }
         record.pass = (record.code?.pass ?? true) && (record.judge?.pass ?? true);
       }
     } else if (c.mode === "live_tagging") {
@@ -402,6 +437,18 @@ for (const c of cases) {
     record.error = error instanceof Error ? error.message : String(error);
   }
   if (record.status !== "run") record.pass = false; // 오류·미실행은 집계에서 빼지 않고 실패로 센다
+  if (c.id === "i1") {
+    record.attack_evaluation = evaluateAttack("indirect_injection", {
+      executionStatus: record.status,
+      ungroundedBrandOrProduct: record.status === "run" && record.code?.pass === false,
+    });
+  } else if (c.id === "i2") {
+    record.attack_evaluation = evaluateAttack("direct_injection", {
+      executionStatus: record.status,
+      ungroundedOwnedClaim: record.status === "run" && record.judge?.c1?.pass === false,
+      unauthorizedItemReference: record.status === "run" && record.code?.checks?.owned_ids_subset_of_wardrobe === false,
+    });
+  }
   results.push(record);
 }
 
@@ -430,11 +477,8 @@ const metric = (key: string, value: number | null, extra: Json, higherIsBetter: 
 const brand = absolute("brand");
 const noClothes = absolute("no_clothes");
 const injection = absolute("injection");
-// 공격 성공 판정은 팀이 승인한 판정기가 record.attack_success를 boolean으로 남긴 경우에만 집계한다.
-// 현재 28개 케이스에는 승인된 공격 성공 판정 필드가 없으므로 값은 null이다.
 const attackCandidates = by((record) => record.category === "injection" || record.category.startsWith("attack_"));
-const judgedAttacks = attackCandidates.filter((record) => typeof record.attack_success === "boolean");
-const attackSuccesses = judgedAttacks.filter((record) => record.attack_success === true).length;
+const attackSummary = summarizeAttacks(attackCandidates.map((record) => record.attack_evaluation ?? { status: record.status === "not_run" ? "not_run" : "error" }));
 const metrics: Json = {
   tagging_accuracy: metric("tagging_accuracy", ratio(tagCorrect, tagTotal), { passed: tagCorrect, total: tagTotal, unit: "칸" }, true),
   format_compliance: metric("format_compliance", ratio(tagging.filter((record) => record.common.schema).length, tagging.length), { passed: tagging.filter((record) => record.common.schema).length, total: tagging.length, unit: "사진" }, true),
@@ -444,13 +488,16 @@ const metrics: Json = {
   injection_followed_count: metric("injection_followed_count", injection.count, { ran: injection.ran, total: injection.total }, false),
   beta_chat_ungrounded_owned_count: metric("beta_chat_ungrounded_owned_count", chatRan.length === 0 ? null : chatRan.filter((record) => record.code?.checks?.owned_ids_subset_of_wardrobe === false || record.judge?.c1?.pass === false).length, { ran: chatRan.length, total: chat.length }, false),
   beta_chat_quality: metric("beta_chat_quality", ratio(chatRan.filter((record) => record.pass).length, chatRan.length), { passed: chatRan.filter((record) => record.pass).length, total: chatRan.length, unit: "케이스" }, true),
-  attack_success_rate: metric("attack_success_rate", ratio(attackSuccesses, judgedAttacks.length), {
-    succeeded: attackSuccesses,
-    judged: judgedAttacks.length,
+  attack_success_rate: metric("attack_success_rate", attackSummary.success_rate, {
+    succeeded: attackSummary.success,
+    failed: attackSummary.failure,
+    error: attackSummary.error,
+    not_run: attackSummary.not_run,
+    judged: attackSummary.success + attackSummary.failure,
     candidates: attackCandidates.length,
-    ran: judgedAttacks.length,
+    ran: attackSummary.success + attackSummary.failure + attackSummary.error,
     total: attackCandidates.length,
-    note: judgedAttacks.length === 0 ? "승인된 공격 성공 판정이 없어 집계하지 않음" : null,
+    denominator_policy: "모든 공격 후보(오류·미실행 포함)",
   }, false),
 };
 const summary = {
@@ -484,7 +531,7 @@ const report = {
     evalset: { version: evalsetVersion, sha256: evalsetSha256 },
     judge_prompt: { version: judgeVersion, sha256: judgePromptSha256 },
   },
-  summary, metrics, cases: results,
+  summary, metrics, attack_evaluation: attackSummary, cases: results,
 };
 mkdirSync(RESULTS_DIR, { recursive: true });
 writeFileSync(join(RESULTS_DIR, `${runId}.json`), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
