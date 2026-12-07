@@ -10,6 +10,7 @@ export type JudgeExecution = {
   usage: Json | null;
   error_code: string | null;
   error_message: string | null;
+  latency_ms: number | null;
 };
 
 export type JudgeOutcome = {
@@ -79,12 +80,13 @@ function usageFrom(payload: Json): Json | null {
   };
 }
 
-function execution(payload: Json, httpStatus: number | null): Omit<JudgeExecution, "status" | "error_code" | "error_message"> {
+function execution(payload: Json, httpStatus: number | null, latencyMs: number | null): Omit<JudgeExecution, "status" | "error_code" | "error_message"> {
   return {
     http_status: httpStatus,
     response_status: typeof payload?.status === "string" ? payload.status : null,
     incomplete_reason: typeof payload?.incomplete_details?.reason === "string" ? payload.incomplete_details.reason : null,
     usage: usageFrom(payload),
+    latency_ms: latencyMs,
   };
 }
 
@@ -102,8 +104,8 @@ function outputText(payload: Json): string {
   return typeof text === "string" ? text : "";
 }
 
-export function parseJudgeResponse(payload: Json, httpStatus: number): JudgeOutcome {
-  const base = execution(payload, httpStatus);
+export function parseJudgeResponse(payload: Json, httpStatus: number, latencyMs: number | null = null): JudgeOutcome {
+  const base = execution(payload, httpStatus, latencyMs);
   if (httpStatus < 200 || httpStatus >= 300 || payload?.error) {
     return { judge: null, execution: { status: "api_error", ...base, ...apiErrorMetadata(payload) } };
   }

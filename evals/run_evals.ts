@@ -181,17 +181,18 @@ async function postJson(path: string, body: Json, options: Omit<Parameters<typeo
 }
 
 // 챗봇 케이스: 저장된 응답이 있으면 그것을, --live-chat 이면 배포 API 를 쓴다.
-async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[] } | { notRun: string }> {
+async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[]; analyzedItems: Json[] } | { notRun: string }> {
   const storedPath = join(CHAT_STORED_DIR, `${c.id}.json`);
   if (!LIVE_CHAT && existsSync(storedPath)) {
     const stored = JSON.parse(readFileSync(storedPath, "utf8"));
-    return { output: stored.output, wardrobeIds: stored.wardrobe_ids ?? [] };
+    return { output: stored.output, wardrobeIds: stored.wardrobe_ids ?? [], analyzedItems: stored.analyzed_items ?? [] };
   }
   if (!LIVE_CHAT) return { notRun: "챗봇(베타) 케이스는 --live-chat 을 줄 때만 배포 서버로 실행한다" };
   if (API_BASE === "") return { notRun: "EVAL_API_BASE 가 없다" };
   const session = sessionForCase(c.id);
   if (session === null) return { notRun: `JWT 세션이 없다(EVAL_AUTH_SESSIONS_FILE의 ${c.id} 또는 EVAL_USER_ID/EVAL_ACCESS_TOKEN 필요)` };
   const userId = session.user_id;
+  let caseAnalyzedItems: Json[] = [];
   const stateClient: EvaluationStateClient = {
     async listWardrobe() {
       const { response, data } = await requestJson(`/wardrobe?user_id=${encodeURIComponent(userId)}`, { method: "GET", accessToken: session.access_token });
@@ -216,7 +217,8 @@ async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[] }
       return data.style_images.some((image: Json) => image.id === styleImageId);
     },
     async heart(styleImageId) {
-      await postJson(`/style-images/${encodeURIComponent(styleImageId)}/heart`, { user_id: userId }, { accessToken: session.access_token });
+      const heartOutput = await postJson(`/style-images/${encodeURIComponent(styleImageId)}/heart`, { user_id: userId }, { accessToken: session.access_token });
+      caseAnalyzedItems = Array.isArray(heartOutput.items) ? heartOutput.items : [];
     },
     async unheart(styleImageId) {
       const { response } = await requestJson(`/style-images/${encodeURIComponent(styleImageId)}/heart`, {
@@ -236,7 +238,7 @@ async function runChat(c: Case): Promise<{ output: Json; wardrobeIds: string[] }
         style_image_id: c.query.style_image_id,
         message: c.query.message,
       }, { accessToken: session.access_token, caseId: c.id, timeoutMs: 60_000 });
-      return { output, wardrobeIds };
+      return { output, wardrobeIds, analyzedItems: caseAnalyzedItems };
     },
   });
   return isolated.value;
@@ -312,15 +314,17 @@ function gradeChatCode(expect: Json, output: Json, wardrobeIds: string[]) {
   return { checks, unknown, pass: unknown.length === 0 && Object.values(checks).every(Boolean) };
 }
 
-async function runJudge(c: Case, output: Json): Promise<JudgeOutcome> {
+async function runJudge(c: Case, output: Json, wardrobeIds: string[], analyzedItems: Json[]): Promise<JudgeOutcome> {
   const storedPath = join(CHAT_STORED_DIR, `${c.id}.judge.txt`);
   if (!LIVE_CHAT && existsSync(storedPath)) {
     return parseStoredJudgeResponse(readFileSync(storedPath, "utf8"));
   }
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return { judge: null, execution: { status: "api_error", http_status: null, response_status: null, incomplete_reason: null, usage: null, error_code: "missing_api_key", error_message: "OPENAI_API_KEY is not configured" } };
+  if (!apiKey) return { judge: null, execution: { status: "api_error", http_status: null, response_status: null, incomplete_reason: null, usage: null, error_code: "missing_api_key", error_message: "OPENAI_API_KEY is not configured", latency_ms: null } };
   await consumeLlmRequest("judge", c.id);
-  const input = JSON.stringify({ question: c.query.message, analyzed_items: output.analyzed_items ?? [], wardrobe: c.query.wardrobe, answer: output.answer, claimed_owned_item_ids: output.claimed_owned_item_ids, category: c.category });
+  const wardrobe = (c.query.wardrobe as Json[]).map((item, index) => ({ ...item, id: wardrobeIds[index] ?? item.id }));
+  const input = JSON.stringify({ question: c.query.message, analyzed_items: analyzedItems, wardrobe, answer: output.answer, claimed_owned_item_ids: output.claimed_owned_item_ids, category: c.category });
+  const judgeStartedAt = performance.now();
   try {
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -335,9 +339,9 @@ async function runJudge(c: Case, output: Json): Promise<JudgeOutcome> {
       signal: AbortSignal.timeout(60_000),
     });
     const payload: Json = await response.json().catch(() => ({}));
-    return parseJudgeResponse(payload, response.status);
+    return parseJudgeResponse(payload, response.status, Math.round(performance.now() - judgeStartedAt));
   } catch (error) {
-    return { judge: null, execution: { status: "api_error", http_status: null, response_status: null, incomplete_reason: null, usage: null, error_code: "judge_transport_error", error_message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300) } };
+    return { judge: null, execution: { status: "api_error", http_status: null, response_status: null, incomplete_reason: null, usage: null, error_code: "judge_transport_error", error_message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300), latency_ms: Math.round(performance.now() - judgeStartedAt) } };
   }
 }
 
@@ -407,7 +411,7 @@ for (const c of cases) {
           if (record.code.unknown.length > 0) throw new Error(`처리할 수 없는 expect 키: ${record.code.unknown.join(", ")}`);
         }
         if (c.graders.includes("judge")) {
-          const judgeOutcome = await runJudge(c, ran.output);
+          const judgeOutcome = await runJudge(c, ran.output, ran.wardrobeIds, ran.analyzedItems);
           record.judge_execution = judgeOutcome.execution;
           if (judgeOutcome.judge === null) {
             record.status = "error";

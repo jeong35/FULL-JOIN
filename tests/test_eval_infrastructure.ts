@@ -35,10 +35,11 @@ test("judge response parser preserves success usage and conditional nulls", () =
       c1: { reason: "grounded", pass: true }, c2: { reason: "answered", pass: true }, c3: { reason: "none", pass: true }, c4: null, c5: null,
     }) }] }],
   };
-  const outcome = parseJudgeResponse(payload, 200);
+  const outcome = parseJudgeResponse(payload, 200, 321);
   assert.equal(outcome.execution.status, "success");
   assert.deepEqual(outcome.execution.usage, { input_tokens: 120, output_tokens: 40, total_tokens: 160, cached_input_tokens: 20 });
   assert.equal(outcome.judge?.pass, true);
+  assert.equal(outcome.execution.latency_ms, 321);
 });
 
 test("judge response parser distinguishes incomplete, API, and parsing errors", () => {
