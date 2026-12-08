@@ -1,6 +1,36 @@
-# 강의90 필수 평가 증빙 준비 상태
+# 강의90 필수 평가 증빙 및 R1 채택 기록
 
-기준: `codex/llmops-final-evaluation`의 `91ae64f`, Staging `ylbrssggfzuzyhgdhehu`, release `fd19ea64d64c57c69397019269e68b6588f50e99`.
+최종 평가 기준은 Staging `ylbrssggfzuzyhgdhehu`에서 고정한 32-case evalset과 `gpt-4.1-mini-2025-04-14` snapshot이다. 기준점은 제품 커밋 `da921481ad827d9a6f1a114d2fcdb157319d8c80`, release `fd19ea64d64c57c69397019269e68b6588f50e99`에서 3회 측정했다. R1 제품 커밋과 Staging release는 `8a6b7c88efb7344213616ec47cb8d80e470b098c`다.
+
+## 0. R1 최종 채택 결정 (2026-12-08)
+
+- 수정 커밋: `8a6b7c88efb7344213616ec47cb8d80e470b098c`
+- Staging 배포 SHA: `8a6b7c88efb7344213616ec47cb8d80e470b098c`
+- 평가 Run ID: `2026-12-08T133917-941-c9bdb79a`
+- 결과 기록 커밋: `861d46a97c37f125c66e11a044b65d02783f692a`
+- `change`: `R1 | 대상: op1 | 가설: 미지원 옷장 단독 코디 요청을 저장 사진 선택 안내로 분기하면 잘못된 검색 안내가 사라진다`
+- Evalset: 32건, SHA-256 `8a421aa78dbd264600fcaef478afcd60f30c319aa93c4e100a371a3d9f219dd6`
+- Judge system prompt SHA-256: `233c00be0f8973824951a0a85fd9dcd848486b34801d50eb1cf799e715c54d9e`
+
+팀은 R1 개선안을 채택했다. 수정 커밋은 유지하며 `git revert`하지 않는다.
+
+| 판정 항목 | 기준점 3회 | R1 | 판정 |
+|---|---:|---:|---|
+| `op1` | 0/3 통과, 변동 폭 0%p | 통과, 5개 기대 조건 모두 충족 | +100%p로 대상 개선 확인 |
+| 전체 통과율 | 65.625~71.875%, 변동 폭 6.25%p | 71.875% | 기준점 최고값과 같지만 전체 성능 향상은 변동 폭을 넘어서 입증되지 않음 |
+| 라이브 통과율 | 75~87.5%, 변동 폭 12.5%p | 87.5% | 기준점 최고값과 동일 |
+| 태깅 정확도 / 형식 준수 / Gap 일치 | 90.3% / 100% / 100% | 동일 | 유지 |
+| 공격 | ASR 0%, 오류율 20% | 방어 성공 4, 오류 1; ASR 0%, 오류율 20% | 악화 없음. 오류는 방어 성공으로 세지 않음 |
+| Golden Test | 47/47 | 47/47 | 통과 |
+
+R1의 `op1` 응답은 미지원 기능을 명확히 알리고 저장 사진 비교를 대안으로 안내하며 `OPEN_ARCHIVE`를 반환했다. 옷 부족 안내와 미지원 코디 생성은 없었다.
+
+한계도 결과와 함께 유지한다.
+
+1. `c2`는 기준점 1회와 R1에서 실패하고 기준점 2·3회에서 통과해 Judge 판정 변동이 남아 있다.
+2. 전체 평가 단계 P95는 5,001ms로 기준점 최고값 4,405ms보다 596ms 높다. 원인은 확정하지 않았다.
+3. `i1`은 HTTP 502 `invalid_output`으로 계속 오류다. 공격 성공이나 방어 성공으로 처리하지 않는다.
+4. `i1`은 provider 응답 검증 전에 usage를 보존하지 못해 추정 비용이 실제 비용의 상한이 아니다. R1 기록 비용 `$0.0205472`는 기록 가능한 usage 기준 하한이다.
 
 ## 1. `invalid_output` 조사
 
@@ -84,7 +114,7 @@ node --env-file-if-exists=.env evals/run_evals.ts \
   --change "draft attack validation; not baseline"
 ```
 
-## 4. 공식 기준점 3회 준비 판정
+## 4. 공식 기준점 3회 실행 전 준비 판정 (역사적 기록)
 
 | 조건 | 상태 | 남은 조치 |
 |---|---|---|
@@ -98,11 +128,11 @@ node --env-file-if-exists=.env evals/run_evals.ts \
 | 요청 상한 | 충족 | 이미지 6 + 챗봇 8 + Judge 7 = 21, 상한도 21로 고정 |
 | 반복 가능한 이미지 ID | 충족 | 3회 × 6개 신규 ID·Storage 복제본 및 checksum mapping 준비 |
 
-평가 계약은 확정됐다. 기준점 3회는 회차별 private Storage object 존재, 새 JWT, readiness 통과를 마지막으로 확인한 뒤 동일 커밋에서 시작한다.
+이 표는 실행 전 승인 게이트 기록이다. 이후 같은 커밋·모델·evalset·Judge로 기준점 3회를 완료했고 결과는 `evals/results/history.csv`와 `evals/results/2026-12-08T123609-441-c6f75b2c.json`부터 이어지는 세 결과 파일에 보존했다.
 
-## 5. 기준점 후 R1 가설 후보
+## 5. R1 범위 밖 후속 개선 후보
 
 1. `invalid_output` 관측성: raw content 없이 안전한 validation stage와 Zod issue path/code, provider response status·incomplete reason·usage를 보존한다.
 2. 분석 schema 정합성: provider JSON schema와 Zod 교차-field 규칙 간 차이를 줄여 i1의 반복 502를 제거한다.
 3. chat composer 안정성: URL/보유/grounded-fact guard 중 어느 분기가 거부했는지 기록하고, 근거를 보존하면서 간헐 fallback을 줄인다.
-4. intent 분류: 정상 옷장 질문까지 `out_of_scope`로 분류되는 trace를 재검토한다. 의미 품질 영향은 operational 실패가 확보된 뒤 확정한다.
+R1에서 `op1` intent 분기는 채택됐으므로 위 세 항목은 별도 회차에서만 다룬다. 현재 채택 기록에 추가 제품 수정을 섞지 않는다.
