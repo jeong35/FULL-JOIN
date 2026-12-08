@@ -512,8 +512,8 @@ export function seasonMismatch(item: TempItem, day: Pick<DayWeather, 'min' | 'ma
 }
 
 // 겉옷이 있어야 하는 날(아침이 쌀쌀함).
-// 영하(아침 최저가 0° 아래)인 날은 겉옷을 꼭 패딩으로(12/02 은재 님 "영하는 무조건 패딩 추천").
-// 경량패딩은 영하에 겉옷으로는 얇아서 뺀다. 패딩이 옷장에 없으면 원래대로 기온에 맞는 겉옷.
+// 영하(아침 최저가 0° 아래)인 날은 패딩 룩을 먼저, 그날 기온에 맞는 코트 룩도 같이(12/02 "영하는 무조건 패딩" →
+// "코트랑 패딩 둘 다 해 줄 수 있어야"). 경량패딩은 영하에 겉옷으로는 얇아서 패딩으로 안 친다.
 const PADDINGS: ReadonlySet<string> = new Set(['숏패딩', '롱패딩']);
 export const isPadding = (item: Pick<WardrobeItem, 'slot' | 'kind'>) => item.slot === '아우터' && PADDINGS.has(item.kind);
 export function isFreezing(day: Pick<DayWeather, 'min'>): boolean {
@@ -553,8 +553,8 @@ export function needsUmbrella(hour: Pick<HourWeather, 'sky' | 'pop'>): boolean {
   return hour.sky === '비' || hour.sky === '소나기' || hour.sky === '비/눈' || hour.sky === '눈' || hour.pop >= 60;
 }
 
-// 비 오는 시간 글: '14~18시', '10시 · 16~18시'. 시간별 칸(08~20시, 2시간 간격)에서 이어진 칸은 한 묶음.
-// 시간별 예보가 없는 날(중기예보)이나 08~20시에 비가 없으면 null.
+// 비 오는 시간 글: '14~18시', '10시 · 16~18시'. 시간별 칸(04시 · 08~20시 2시간 간격 · 22시)에서 이어진 칸은 한 묶음.
+// 시간별 예보가 없는 날(중기예보)이나 그 시간들에 비가 없으면 null.
 export function rainHoursLabel(day: Pick<DayWeather, 'hourly'>): string | null {
   const groups: [number, number][] = [];
   let open = false;

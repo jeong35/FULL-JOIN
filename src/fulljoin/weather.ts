@@ -15,7 +15,7 @@ export type DayWeather = {
   sky: Sky; // 그날 대표 하늘(낮 06~21시 기준)
   pop: number; // 비 올 확률 최고값(%)
   feels_like?: number; // 아침 체감(단기예보 범위만)
-  hourly: HourWeather[]; // 08~20시 2시간 간격(단기예보 범위만). 없으면 []
+  hourly: HourWeather[]; // 04시 + 08~20시 2시간 간격 + 22시(단기예보 범위만). 없으면 []
 };
 export type WeatherResponse = { days: DayWeather[]; issued_at: string; source: "기상청" };
 
@@ -267,7 +267,8 @@ export function windChill(temp: number, windMs: number): number {
   return 13.12 + 0.6215 * temp - 11.37 * p + 0.3965 * p * temp;
 }
 
-const HOURLY_TIMES = ["0800", "1000", "1200", "1400", "1600", "1800", "2000"] as const;
+// 12/02: 새벽 4시 · 밤 10시도(은재 님 "시간별에 새벽 4시랑 22시도") — 일찍 나가거나 늦게 들어오는 날.
+const HOURLY_TIMES = ["0400", "0800", "1000", "1200", "1400", "1600", "1800", "2000", "2200"] as const;
 const MIN_HOURS_FOR_DAY = 8; // 이보다 적게 남은 날은 단기예보로 하루를 만들지 않는다(중기예보로 채운다).
 
 export function shortDay(grid: ShortGrid, yyyymmdd: string): DayWeather | null {

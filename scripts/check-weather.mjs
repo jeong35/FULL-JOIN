@@ -97,8 +97,8 @@ assert.equal(today.max, 12); // TMX
 assert.equal(today.sky, "비"); // 낮에 비가 한 시간이라도 있으면 비
 assert.equal(today.pop, 70);
 assert.equal(today.feels_like, Math.round(windChill(4, 4.2)));
-assert.deepEqual(today.hourly.map((h) => h.time), ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00"]);
-assert.equal(today.hourly[4].sky, "비"); // 16시는 14시 발표 값
+assert.deepEqual(today.hourly.map((h) => h.time), ["04:00", "08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00"]);
+assert.equal(today.hourly[5].sky, "비"); // 16시는 14시 발표 값
 // 시간이 너무 적게 남은 날은 만들지 않는다.
 assert.equal(shortDay(shortGrid(rows("20261124", range(0, 5), () => ({ TMP: "5" }))), "20261124"), null);
 

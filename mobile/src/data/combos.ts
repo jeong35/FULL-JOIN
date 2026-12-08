@@ -144,9 +144,12 @@ export function buildCombos({ wardrobe, day, anchor, max = 6, maxUses = 2, recen
   const bottoms = pool.filter(isBottom);
   const onePieces = pool.filter(isOnePiece);
   const fittingOuters = pool.filter((item) => item.slot === '아우터');
-  // 영하: 패딩이 있으면 패딩 중에서만 고른다.
+  // 영하(12/02 바꿈): 패딩 룩을 먼저, 그날 기온에 맞는 코트(롱코트 · 무스탕 등) 룩도 하나는 같이 보여 준다
+  // ("영하일 때 코트랑 패딩 둘 다 해 줄 수 있어야 할 것 같네" — 자리 분위기에 따라 고를 수 있게).
+  const freezing = day !== undefined && isFreezing(day);
   const paddings = fittingOuters.filter(isPadding);
-  const outers = day !== undefined && isFreezing(day) && paddings.length > 0 ? paddings : fittingOuters;
+  const warmCoats = freezing ? fittingOuters.filter((item) => !isPadding(item)) : [];
+  const outerSets = freezing && paddings.length > 0 ? [paddings, ...(warmCoats.length > 0 ? [warmCoats] : [])] : [fittingOuters];
   const shoes = pool.filter((item) => item.slot === '신발');
   const bags = pool.filter((item) => item.slot === '가방');
 
@@ -164,22 +167,28 @@ export function buildCombos({ wardrobe, day, anchor, max = 6, maxUses = 2, recen
   const wantsOuter = anchor?.slot !== '아우터' && day !== undefined && needsOuter(day);
   const keepOuter = anchor?.slot !== '아우터' && outer !== undefined && outer.id !== anchor?.id ? outer : undefined;
   const combos: Combo[] = [];
+  const keeps = keepOuter !== undefined;
   for (const base of bases) {
-    let items = base;
-    // 정해 둔 겉옷이 있으면 그대로(색이 너무 안 맞아 조합이 안 되면 그때만 다른 겉옷).
-    if (keepOuter !== undefined && harmony([...items, keepOuter]) !== null) items = [...items, keepOuter];
-    else if (wantsOuter) items = addBest(items, outers);
-    if (anchor?.slot !== '신발') items = addBest(items, shoes);
-    if (anchor?.slot !== '가방') items = addBest(items, bags);
-    const result = harmony(items);
-    if (result === null) continue;
-    const sorted = [...items].sort((a, b) => slotIndex(a) - slotIndex(b) || byId(a, b));
-    const tags = [...result.tags];
-    if (day !== undefined) tags.push('기온 맞춤');
-    combos.push({ id: sorted.map((item) => item.id).join('+'), items: sorted, tags, score: result.score });
+    // 정해 둔 겉옷이 있으면 그대로(색이 너무 안 맞아 조합이 안 되면 그때만 다른 겉옷). 영하엔 패딩 · 코트 하나씩.
+    const withOuter = keeps && harmony([...base, keepOuter]) !== null
+      ? [[...base, keepOuter]]
+      : wantsOuter ? outerSets.map((outers) => addBest(base, outers)) : [base];
+    for (let items of withOuter) {
+      if (anchor?.slot !== '신발') items = addBest(items, shoes);
+      if (anchor?.slot !== '가방') items = addBest(items, bags);
+      const result = harmony(items);
+      if (result === null) continue;
+      const sorted = [...items].sort((a, b) => slotIndex(a) - slotIndex(b) || byId(a, b));
+      const tags = [...result.tags];
+      if (day !== undefined) tags.push('기온 맞춤');
+      const id = sorted.map((item) => item.id).join('+');
+      if (!combos.some((combo) => combo.id === id)) combos.push({ id, items: sorted, tags, score: result.score });
+    }
   }
   // 최근에 입은 옷이 적은 조합 → 그날 계절에 딱 맞게 고른 옷이 많은 조합(사계절 옷은 뒤로) → 어울림 점수 → id 순서(11/27).
-  const penalty = new Map(combos.map((combo) => [combo.id, wearPenalty(combo.items, combo.id, recent) + (sameOuterInner(combo.items) ? SAME_COLOR_PENALTY : 0)]));
+  // 영하엔 패딩 룩이 먼저(코트 룩은 1점 뒤로 — 다른 조건이 같을 때만).
+  const coatLook = (combo: Combo) => freezing && paddings.length > 0 && !combo.items.some(isPadding) && combo.items.some((item) => item.slot === '아우터');
+  const penalty = new Map(combos.map((combo) => [combo.id, wearPenalty(combo.items, combo.id, recent) + (sameOuterInner(combo.items) ? SAME_COLOR_PENALTY : 0) + (coatLook(combo) ? 1 : 0)]));
   const offSeason = new Map(combos.map((combo) => [combo.id, seasonOff(combo.items, day)]));
   combos.sort((a, b) => (penalty.get(a.id) ?? 0) - (penalty.get(b.id) ?? 0)
     || (offSeason.get(a.id) ?? 0) - (offSeason.get(b.id) ?? 0)
@@ -188,12 +197,26 @@ export function buildCombos({ wardrobe, day, anchor, max = 6, maxUses = 2, recen
   // 3) 같은 옷만 계속 나오지 않게(상의·하의·원피스 하나당 최대 maxUses번) 고른다. 겉옷·신발·가방은 세지 않는다.
   const uses = new Map<string, number>();
   const picked: Combo[] = [];
+  const counted = (combo: Combo) => combo.items.filter((item) => item.id !== anchor?.id && (isTop(item) || isBottom(item) || isOnePiece(item)));
+  const take = (combo: Combo) => {
+    for (const item of counted(combo)) uses.set(item.id, (uses.get(item.id) ?? 0) + 1);
+    picked.push(combo);
+  };
+  // 영하엔 둘째 룩을 코트 룩으로(첫 룩과 다른 옷 조합이면 더 좋다).
+  const firstCoat = (exclude: Combo | undefined) => {
+    const coats = combos.filter(coatLook);
+    const base = (combo: Combo) => counted(combo).map((item) => item.id).join('+');
+    return coats.find((combo) => exclude === undefined || base(combo) !== base(exclude)) ?? coats[0];
+  };
   for (const combo of combos) {
     if (picked.length >= max) break;
-    const counted = combo.items.filter((item) => item.id !== anchor?.id && (isTop(item) || isBottom(item) || isOnePiece(item)));
-    if (counted.some((item) => (uses.get(item.id) ?? 0) >= maxUses)) continue;
-    for (const item of counted) uses.set(item.id, (uses.get(item.id) ?? 0) + 1);
-    picked.push(combo);
+    if (picked.includes(combo)) continue;
+    if (counted(combo).some((item) => (uses.get(item.id) ?? 0) >= maxUses)) continue;
+    take(combo);
+    if (picked.length === 1 && max > 1 && !coatLook(combo)) {
+      const coat = firstCoat(combo);
+      if (coat !== undefined && !picked.includes(coat)) take(coat);
+    }
   }
   return picked;
 }
