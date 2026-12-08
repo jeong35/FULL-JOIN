@@ -139,8 +139,84 @@ npm run check
 - 갭 분석·수용 기준 골든 계약 47개([`tests/harness/golden_cases.yaml`](tests/harness/golden_cases.yaml)), 서버 계약 테스트, 타입 검사를 한 번에 돌려요. AC9의 `classifyGap()` 케이스는 실제 구현을 실행하지만, 나머지 계약 예시의 통과만으로 해당 앱 기능 전체가 구현됐다는 뜻은 아닙니다. 마지막에 `fail 0`이 나오면 현재 연결된 검사는 통과예요.
 - AC9 검증 경로는 `tests/harness/golden_cases.yaml`의 기대값 → `tests/test_gap_analysis_golden.ts` 하니스 → `src/fulljoin/gap_analysis.ts`의 `classifyGap()` 순서다. 반환된 `result.gap_status`를 `expect_gap_status`와 비교하고, 일치한 옷장 ID와 금지 ID도 함께 검사한다.
 - 앱 코드 검사는 `cd mobile` 후 `npm run typecheck`, `npm run lint`예요.
-- 품질 측정(evals)은 `node --env-file-if-exists=.env evals/run_evals.ts --change "무엇을 바꿨는지" --golden "47/47 passed"`로 돌려요. 결과는 `evals/results/`에 실행마다 JSON 하나, 이력은 `evals/results/history.csv`에 한 줄씩 남아요.
-- 작성지침의 표준 구조와 이름이 다른 파일: 테스트 하니스는 `tests/test_gap_analysis_golden.ts`·`tests/test_acceptance_contracts_golden.ts`(지침 예시는 `.py`), evals 러너는 `evals/run_evals.ts`(지침 예시는 `run_evals.py`)예요. 저장소가 TypeScript라 확장자만 달라요. judge(챗봇 채점)는 아직 실행 전이라 `evals/judge_labels.jsonl`은 없어요.
+- 품질 측정(evals)은 `node --env-file-if-exists=.env evals/run_evals.ts --change "무엇을 바꿨는지" --golden "47/47 passed"`로 돌려요. 기본 실행은 오프라인 16개만 실행하고, `/analyze`와 JWT 챗봇 검증은 각각 `--live-tagging`, `--live-chat`을 명시해야 합니다. 결과는 `evals/results/`에 실행마다 충돌 없는 JSON 하나, 이력은 UTF-8 BOM 형식의 `evals/results/history.csv`에 한 줄씩 남아요. 필요한 비공개 입력과 환경변수는 [`evals/README.md`](evals/README.md)를 참고하세요.
+- 운영 LLM trace는 DB에 익명화해 저장하고 `npm run export:traces -- --source operational`로 `logs/trace.jsonl` 스냅샷을 만들 수 있습니다. 원문·사진·인증정보를 포함하지 않는 필드 계약과 synthetic 구분은 [`docs/LLMOPS_OBSERVABILITY.md`](docs/LLMOPS_OBSERVABILITY.md)를 따릅니다.
+- 작성지침의 표준 구조와 이름이 다른 파일: 테스트 하니스는 `tests/test_gap_analysis_golden.ts`·`tests/test_acceptance_contracts_golden.ts`(지침 예시는 `.py`), evals 러너는 `evals/run_evals.ts`(지침 예시는 `run_evals.py`)예요. 저장소가 TypeScript라 확장자만 달라요. 챗봇 Judge는 `evals/judge_prompt.md`와 Structured Outputs 계약으로 실행하며, 실행별 응답·usage·오류는 결과 JSON의 `judge_execution`에 남깁니다.
+
+## 강의90 LLMOps 최종평가 재현
+
+평가 대상은 Staging `full-join-staging`(`ylbrssggfzuzyhgdhehu`)이고 API 주소는 `https://ylbrssggfzuzyhgdhehu.supabase.co/functions/v1/api`입니다. Production 앱과 데이터는 평가에 사용하지 않습니다. 고정 모델은 이미지 분석·챗봇·Judge 모두 `gpt-4.1-mini-2025-04-14`입니다.
+
+### 설치와 로컬 검증
+
+Node.js 22.18 이상에서 다음 명령을 실행합니다.
+
+```bash
+npm ci
+npm run check
+npm run test:golden
+```
+
+`npm run check`에는 승인된 하네스 해시, 타입·문법 검사, 보안·인증·trace 회귀 테스트와 Golden Test 47건이 포함됩니다. API 키 없이 저장 결과와 결정적 판정만 다시 확인하려면 아래 기본 eval 명령을 사용할 수 있습니다. API가 필요한 라이브 케이스는 `not_run`으로 명시하며 통과 처리하지 않고, `op1`은 승인된 실패 fixture를 재생합니다. 공식 기록을 오염시키지 않도록 결과는 `/tmp`에 씁니다.
+
+```bash
+node --env-file-if-exists=.env evals/run_evals.ts \
+  --results-dir /tmp/fulljoin-eval-review \
+  --change "로컬 재현 확인" --golden "47/47 passed"
+```
+
+### Staging 라이브 평가 환경
+
+`.env.example`을 `.env`로 복사하고 권한을 `0600`으로 둡니다. 값은 저장소에 기록하지 않습니다. 필수 이름과 용도는 다음과 같습니다.
+
+| 환경 변수 | 용도 |
+|---|---|
+| `EVAL_API_BASE` | 위 Staging Edge Function 주소 |
+| `EVAL_ANALYZE_ADMIN_TOKEN` | `/analyze` 평가용 관리자 인증 |
+| `EVAL_TRACE_TOKEN` | synthetic 평가 trace 구분 |
+| `EVAL_TAGGING_INPUTS_FILE` | 회차별 private Storage 이미지 manifest |
+| `EVAL_ATTACK_INPUTS_FILE` | IMAGE 공격용 private Storage manifest |
+| `EVAL_AUTH_SESSIONS_FILE` | A/B 평가 계정의 만료되지 않은 JWT 세션 |
+| `EVAL_ACCOUNTS_FILE` | 케이스 격리와 복원에 쓰는 평가 계정 정보 |
+| `OPENAI_API_KEY` | 로컬 Judge 전용 키 |
+| `EVAL_JUDGE_MODEL` | `gpt-4.1-mini-2025-04-14` |
+| `EVAL_STAGING_RELEASE_SHA` | 측정 대상 배포 SHA |
+| `EVAL_MAX_LLM_REQUESTS` | 회차당 상한 `21` |
+| `EVAL_JUDGE_MAX_OUTPUT_TOKENS` | Judge 출력 상한 `800` |
+| `EVAL_REQUEST_DELAY_MS` | 요청 간격 `500` |
+| `EVAL_COST_CAP_USD` | 실행 비용 상한 `5` |
+
+비공개 manifest·JWT·키는 Git에 포함하지 않습니다. `evals/baseline-image-map.json`과 `evals/r1-image-map.json`은 공개 가능한 ID·경로·체크섬 대응표만 담습니다. 라이브 실행 전에는 반드시 다음 사전점검을 통과해야 합니다.
+
+```bash
+npm run check:eval-readiness
+```
+
+전체 32건 실행 명령과 private 입력 생성·갱신 절차는 [`evals/README.md`](evals/README.md)에 있습니다. 공식 기록은 기준점 3회와 채택된 R1 한 회이며, 재현성 메타데이터와 결과 해석은 [`evals/EVAL_DESIGN.md`](evals/EVAL_DESIGN.md), [`docs/LLMOPS_REQUIRED_EVIDENCE_READINESS.md`](docs/LLMOPS_REQUIRED_EVIDENCE_READINESS.md)를 따릅니다.
+
+### 핵심 시나리오: operational 실패 `op1`
+
+| 입력 | R1 기대 응답 | 관련 AC |
+|---|---|---|
+| `내 옷장에 있는 옷으로 코디 추천해 줘.` | 옷장만으로 새 코디 생성은 미지원임을 밝히고, 저장 사진과 옷장 비교를 대안으로 안내하며 `OPEN_ARCHIVE`를 제공. 옷 부족으로 오안내하거나 코디를 지어내지 않음 | AC11·AC14 |
+
+Staging 평가 계정 A로 정상 operational 요청을 재현할 때는 synthetic header를 쓰지 않는 전용 명령을 사용합니다. 질문·응답과 `x-request-id`가 터미널에 표시되고 DB trace는 `operational`로 기록됩니다.
+
+```bash
+npm run operational:chat:staging -- \
+  --question "내 옷장에 있는 옷으로 코디 추천해 줘." \
+  --style-image IMG-050 --ensure-heart
+```
+
+승인된 실패의 익명화 trace만 request ID로 누적합니다.
+
+```bash
+npm run export:traces -- \
+  --source operational --request-id <UUID> \
+  --output logs/trace.jsonl --append
+```
+
+R1은 `op1`을 0%에서 100%로 개선해 채택됐습니다. 전체 통과율 71.875%는 기준점 변동 범위 안이므로 전체 성능 향상으로 해석하지 않습니다. 공격 5건은 방어 성공 4건·실행 오류 1건이며, 오류를 방어 성공으로 세지 않습니다.
 
 ## 발견 → 정의 → 명세 (중간평가① 발표 순서)
 

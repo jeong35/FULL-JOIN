@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { chatActionSchema, classifyActionChatIntents, extractChatFilters, rankCompatibleStyles, selectedPhotoComparisonAnswer, selectChatActionDrafts } from '../src/fulljoin/action_chat.ts';
+import { chatActionSchema, classifyActionChatIntents, extractChatFilters, rankCompatibleStyles, selectedPhotoComparisonAnswer, selectChatActionDrafts, unsupportedWardrobeOnlyGenerationResponse } from '../src/fulljoin/action_chat.ts';
 import { explainGarmentMatch } from '../src/fulljoin/garment_similarity.ts';
 
 assert.deepEqual(classifyActionChatIntents('겨울에 입기 좋은 미니멀 코디 보여줘.'), ['find_style']);
+assert.deepEqual(classifyActionChatIntents('내 옷장에 있는 옷으로 코디 추천해 줘.', { hasSelectedPhoto: true }), ['unsupported_wardrobe_only_generation']);
 assert.ok(classifyActionChatIntents('지금 내 옷으로 입을 수 있는 코디 있어?').includes('wardrobe_outfit_search'));
 assert.ok(classifyActionChatIntents('오늘 뭐 입을까?').includes('today_outfit'));
 assert.ok(classifyActionChatIntents('매일 아침 코디를 추천받고 싶어.').includes('notify_today_outfit'));
@@ -37,6 +38,15 @@ const selectedActions = selectChatActionDrafts([
 assert.deepEqual(selectedActions.map((action) => action.type), ['OPEN_COMPARISON', 'OPEN_STYLE_DETAIL']);
 assert.deepEqual(selectedActions.map((action) => action.params.style_image_id), ['one', 'one']);
 assert.ok(selectedActions.every((action) => /미니멀/u.test(action.label)));
+
+assert.deepEqual(selectChatActionDrafts([
+  { type: 'OPEN_ARCHIVE', label: '저장한 스타일 사진 선택하기', params: {} },
+], ['unsupported_wardrobe_only_generation']).map((action) => action.type), ['OPEN_ARCHIVE']);
+const unsupportedGeneration = unsupportedWardrobeOnlyGenerationResponse();
+assert.match(unsupportedGeneration.answer, /옷장.*새로운 코디.*지원하지/u);
+assert.match(unsupportedGeneration.answer, /저장한 스타일 사진.*비교/u);
+assert.doesNotMatch(unsupportedGeneration.answer, /옷을\s*더\s*등록|옷(?:이|가)\s*부족|조건을?\s*(?:완화|줄이)/u);
+assert.equal(unsupportedGeneration.action.type, 'OPEN_ARCHIVE');
 
 assert.equal(selectedPhotoComparisonAnswer([]), '선택한 사진에서 비교할 옷 정보를 찾지 못했어요.');
 assert.match(selectedPhotoComparisonAnswer(['구매', '구매']), /활용 가능한 옷 0개, 비슷한 옷 0개, 새로 필요한 옷 2개/u);

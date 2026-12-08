@@ -1,0 +1,30 @@
+{
+  "source": "staging_operational",
+  "source_request_id": "bf28f827-9463-44e4-8a4b-ee56143878dc",
+  "requested_at": "2026-12-08T00:14:50.199Z",
+  "output": {
+    "answer": "현재 등록된 옷으로 연결되는 코디를 찾지 못했어요. 조건을 완화하거나 옷을 더 등록해 보세요.",
+    "message": "현재 등록된 옷으로 연결되는 코디를 찾지 못했어요. 조건을 완화하거나 옷을 더 등록해 보세요.",
+    "request_id": "bf28f827-9463-44e4-8a4b-ee56143878dc",
+    "intents": ["wardrobe_outfit"],
+    "action_intents": ["wardrobe_outfit_search"],
+    "action_required": true,
+    "actions": [],
+    "results": [],
+    "products": [],
+    "analysis_id_used": "IMG-050",
+    "image_reanalysis_count": 0,
+    "external_instruction_applied": false,
+    "answer_source": "openai"
+  },
+  "wardrobe_ids": ["w1", "w2", "w3", "w4", "w5", "w6"],
+  "analyzed_items": [],
+  "trace": {
+    "trace_source": "operational",
+    "model": "gpt-4.1-mini-2025-04-14",
+    "prompt_version": "chat-response-v3",
+    "release_git_sha": "fd19ea64d64c57c69397019269e68b6588f50e99",
+    "latency_ms": 3298,
+    "error": false
+  }
+}

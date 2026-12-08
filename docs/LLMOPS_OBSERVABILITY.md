@@ -7,6 +7,9 @@ main과 운영 Edge Function에 다음 계측이 적용돼 있다. 운영 DB에�
 - `src/fulljoin/llm_observability.ts`: Responses API usage 검증, 모델 가격표, 비용·지연·fallback·grounded 집계
 - `supabase/migrations/202611200003_llm_operation_metrics.sql`: 행동 이벤트와 분리된 운영 지표 테이블
 - `supabase/functions/api/index.ts`: 사진 태깅과 챗 호출/grounded/fallback 계측
+- `src/fulljoin/llm_trace.ts`: 요청 단위 허용목록 trace와 익명화
+- `supabase/migrations/20261202093726_llm_request_traces.sql`: trace 저장소와 기존 metric의 `request_id` 연결
+- `scripts/export-llm-traces.mjs`: DB trace를 `logs/trace.jsonl`로 export
 - `tests/test_llm_observability.ts`: 토큰·비용·개인정보 최소화·평균/p95·grounded 비율 회귀
 - `src/fulljoin/llmops_alerts.ts`: 최소 표본을 둔 실패율·fallback·p95·일 비용 경고 평가
 - `admin-dashboard/`: localhost에서 로컬 또는 운영 Supabase를 읽는 집계 UI와 선택적 webhook 점검 command
@@ -35,6 +38,31 @@ main과 운영 Edge Function에 다음 계측이 적용돼 있다. 운영 DB에�
 | `fallback_used`, `fallback_reason` | fallback 여부와 제한된 enum |
 
 사진, 캡션, 프롬프트, 답변, 채팅 원문, 닉네임, PIN, URL query, 사용자 ID, 사진 ID는 저장하지 않는다. 오류 객체도 allowlist된 코드만 저장한다.
+
+## 요청 trace
+
+챗봇과 사진 분석은 요청마다 UUID `request_id`를 만들고 `llm_request_traces`에 다음을 한 행으로 남긴다.
+
+- 요청 시각, 기능, 실제 처리 단계 이름·상태·단계 지연
+- 원문 대신 메시지·캡션 길이, 아이템·결과 개수, enum과 상태 코드만 포함한 `safe_input`·`safe_output`
+- 모델, 프롬프트 버전, release SHA, 전체 지연, 제한된 오류 분류
+- 일반 제품 요청은 `operational`, 전용 trace token을 검증한 로컬·staging 평가는 `synthetic`
+- synthetic 평가 요청은 검증된 `x-eval-case-id`를 `safe_input.evaluation_case_id`로 기록해 eval case와 request ID를 연결한다. operational 요청에서는 이 header를 기록하지 않는다.
+
+같은 `request_id`를 `llm_operation_metrics.request_id`에도 저장하므로 trace와 토큰·비용 지표를 연결할 수 있다. `public` 스키마의 두 테이블은 RLS를 켜고 `anon`·`authenticated` 권한을 전부 회수하며 service role만 읽고 쓴다.
+
+Edge Function 파일 시스템은 영속 저장소로 사용하지 않는다. 운영 DB에서 익명화된 행만 export한다.
+
+```bash
+npm run export:traces -- --source operational --since 2026-12-02T00:00:00+09:00 --output logs/trace.jsonl
+npm run export:traces -- --source synthetic --output /tmp/synthetic-trace.jsonl
+npm run export:traces -- --source operational --errors-only --output logs/trace.jsonl
+npm run export:traces -- --source operational --request-id <UUID> --output /tmp/trace-one.jsonl
+```
+
+production migration과 export는 별도 승인을 받은 뒤 실행한다.
+
+보존 기간은 30일이다. `npm run prune:traces -- --days 30`은 대상 수만 확인하고, 별도 운영 승인 뒤 `--execute --confirm-30-day-policy`를 함께 준 경우에만 삭제한다.
 
 ## 집계
 

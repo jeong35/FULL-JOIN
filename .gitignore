@@ -31,3 +31,8 @@ feed_photos/
 
 # 피드 시드(출처·상품 링크·허락 상태 포함) — 로컬에서 만들어 Supabase DB로 가져오는 임시 산출물, 저장소에 올리지 않음
 data/seed/style_images.jsonl
+
+# 라이브 eval의 JWT·Storage 입력(로컬/staging 전용)
+evals/live-*.json
+evals/*.local.json
+evals/attack-images.local/

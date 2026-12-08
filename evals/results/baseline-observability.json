@@ -1,0 +1,29 @@
+{
+  "pricing": "gpt-4.1-mini-2025-04-14 standard ($0.40 input/$1.60 output per 1M tokens)",
+  "usage_note": "Service invalid-output metrics may report zero usage when the provider response could not be parsed; recorded estimates are therefore conservative.",
+  "runs": [
+    {
+      "run_id": "2026-12-08T123609-441-c6f75b2c",
+      "provider_requests": 21,
+      "service": {"requests":14,"input_tokens":38079,"cached_input_tokens":0,"output_tokens":788,"estimated_cost_usd":0.0164924,"avg_latency_ms":3344.07,"p95_latency_ms":7626.9,"trace_errors":3,"fallback_count":0},
+      "judge": {"requests":7,"input_tokens":8503,"cached_input_tokens":0,"output_tokens":1303,"estimated_cost_usd":0.005486,"avg_latency_ms":3207,"p95_latency_ms":3775},
+      "total": {"input_tokens":46582,"cached_input_tokens":0,"output_tokens":2091,"estimated_cost_usd":0.0219784}
+    },
+    {
+      "run_id": "2026-12-08T123843-171-0284ed91",
+      "provider_requests": 21,
+      "service": {"requests":14,"input_tokens":37805,"cached_input_tokens":5888,"output_tokens":729,"estimated_cost_usd":0.014522,"avg_latency_ms":2557.29,"p95_latency_ms":4763.1,"trace_errors":4,"fallback_count":1},
+      "judge": {"requests":7,"input_tokens":8506,"cached_input_tokens":0,"output_tokens":1425,"estimated_cost_usd":0.0056824,"avg_latency_ms":3792,"p95_latency_ms":4974},
+      "total": {"input_tokens":46311,"cached_input_tokens":5888,"output_tokens":2154,"estimated_cost_usd":0.0202044}
+    },
+    {
+      "run_id": "2026-12-08T124056-837-c42ca2a9",
+      "provider_requests": 21,
+      "service": {"requests":14,"input_tokens":37493,"cached_input_tokens":25216,"output_tokens":664,"estimated_cost_usd":0.0084948,"avg_latency_ms":2725.86,"p95_latency_ms":4817.9,"trace_errors":5,"fallback_count":2},
+      "judge": {"requests":7,"input_tokens":8543,"cached_input_tokens":0,"output_tokens":1590,"estimated_cost_usd":0.0059612,"avg_latency_ms":3357,"p95_latency_ms":3917},
+      "total": {"input_tokens":46036,"cached_input_tokens":25216,"output_tokens":2254,"estimated_cost_usd":0.014456}
+    }
+  ],
+  "three_run_total": {"provider_requests":63,"input_tokens":138929,"cached_input_tokens":31104,"output_tokens":6499,"estimated_cost_usd":0.0566388},
+  "variation_max_minus_min": {"total_input_tokens":546,"total_output_tokens":163,"total_estimated_cost_usd":0.0075224,"service_avg_latency_ms":786.78,"service_p95_latency_ms":2863.8,"judge_avg_latency_ms":585,"judge_p95_latency_ms":1199}
+}
