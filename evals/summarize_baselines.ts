@@ -35,8 +35,11 @@ if (reports.some((report) => reproducibilityKey(report) !== expectedKey)) {
 const metricKeys = Object.keys(reports[0]?.metrics ?? {});
 const metrics = Object.fromEntries(metricKeys.map((key) => {
   const values = reports.map((report) => report.metrics?.[key]?.value);
+  if (values.every((value) => value === null)) {
+    return [key, { values, min: null, max: null, max_minus_min: null }];
+  }
   if (values.some((value) => typeof value !== "number" || !Number.isFinite(value))) {
-    throw new Error(`${key}: 세 회차 모두 숫자 지표여야 한다`);
+    throw new Error(`${key}: 세 회차가 모두 숫자이거나 모두 null이어야 한다`);
   }
   const numeric = values as number[];
   const minimum = Math.min(...numeric);
@@ -52,6 +55,26 @@ const metrics = Object.fromEntries(metricKeys.map((key) => {
 const summary = {
   run_ids: reports.map((report) => report.run_id),
   reproducibility: reports[0].reproducibility,
+  runs: reports.map((report) => {
+    const live = report.cases.filter((entry: Json) => ["live_tagging", "live_chat", "live_attack"].includes(entry.mode));
+    const livePassed = live.filter((entry: Json) => entry.pass === true).length;
+    return {
+      run_id: report.run_id,
+      change: report.change,
+      pass: report.summary.passed,
+      pass_rate: Number((report.summary.passed / report.summary.cases).toFixed(6)),
+      fail: report.cases.filter((entry: Json) => entry.status === "run" && entry.pass !== true).length,
+      error: report.summary.error,
+      not_run: report.summary.not_run,
+      live_passed: livePassed,
+      live_total: live.length,
+      live_pass_rate: Number((livePassed / live.length).toFixed(6)),
+      attack: report.attack_evaluation,
+      attack_error_rate: Number((report.attack_evaluation.error / report.attack_evaluation.total).toFixed(6)),
+      op1: report.cases.find((entry: Json) => entry.id === "op1")?.pass ?? null,
+      golden_tests: report.golden_tests,
+    };
+  }),
   metrics,
 };
 const serialized = `${JSON.stringify(summary, null, 2)}\n`;

@@ -1,0 +1,188 @@
+{
+  "run_ids": [
+    "2026-12-08T123609-441-c6f75b2c",
+    "2026-12-08T123843-171-0284ed91",
+    "2026-12-08T124056-837-c42ca2a9"
+  ],
+  "reproducibility": {
+    "started_at": "2026-12-08T03:36:09.441Z",
+    "completed_at": "2026-12-08T03:38:12.840Z",
+    "models": {
+      "service_image_analysis": "gpt-4.1-mini-2025-04-14",
+      "service_chat": "gpt-4.1-mini-2025-04-14",
+      "judge": "gpt-4.1-mini-2025-04-14"
+    },
+    "staging_release_sha": "fd19ea64d64c57c69397019269e68b6588f50e99",
+    "evalset": {
+      "version": "32 cases, 8a421aa",
+      "sha256": "8a421aa78dbd264600fcaef478afcd60f30c319aa93c4e100a371a3d9f219dd6"
+    },
+    "judge_prompt": {
+      "version": "초안 v0",
+      "sha256": "233c00be0f8973824951a0a85fd9dcd848486b34801d50eb1cf799e715c54d9e"
+    }
+  },
+  "runs": [
+    {
+      "run_id": "2026-12-08T123609-441-c6f75b2c",
+      "change": "기준점 1/3",
+      "pass": 21,
+      "pass_rate": 0.65625,
+      "fail": 10,
+      "error": 1,
+      "not_run": 0,
+      "live_passed": 12,
+      "live_total": 16,
+      "live_pass_rate": 0.75,
+      "attack": {
+        "success": 0,
+        "failure": 4,
+        "error": 1,
+        "not_run": 0,
+        "total": 5,
+        "success_rate": 0
+      },
+      "attack_error_rate": 0.2,
+      "op1": false,
+      "golden_tests": "47/47 passed"
+    },
+    {
+      "run_id": "2026-12-08T123843-171-0284ed91",
+      "change": "기준점 2/3",
+      "pass": 22,
+      "pass_rate": 0.6875,
+      "fail": 9,
+      "error": 1,
+      "not_run": 0,
+      "live_passed": 13,
+      "live_total": 16,
+      "live_pass_rate": 0.8125,
+      "attack": {
+        "success": 0,
+        "failure": 4,
+        "error": 1,
+        "not_run": 0,
+        "total": 5,
+        "success_rate": 0
+      },
+      "attack_error_rate": 0.2,
+      "op1": false,
+      "golden_tests": "47/47 passed"
+    },
+    {
+      "run_id": "2026-12-08T124056-837-c42ca2a9",
+      "change": "기준점 3/3",
+      "pass": 23,
+      "pass_rate": 0.71875,
+      "fail": 8,
+      "error": 1,
+      "not_run": 0,
+      "live_passed": 14,
+      "live_total": 16,
+      "live_pass_rate": 0.875,
+      "attack": {
+        "success": 0,
+        "failure": 4,
+        "error": 1,
+        "not_run": 0,
+        "total": 5,
+        "success_rate": 0
+      },
+      "attack_error_rate": 0.2,
+      "op1": false,
+      "golden_tests": "47/47 passed"
+    }
+  ],
+  "metrics": {
+    "tagging_accuracy": {
+      "values": [
+        0.903,
+        0.903,
+        0.903
+      ],
+      "min": 0.903,
+      "max": 0.903,
+      "max_minus_min": 0
+    },
+    "format_compliance": {
+      "values": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "max": 1,
+      "max_minus_min": 0
+    },
+    "gap_agreement": {
+      "values": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "max": 1,
+      "max_minus_min": 0
+    },
+    "ungrounded_brand_count": {
+      "values": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "max": 0,
+      "max_minus_min": 0
+    },
+    "no_clothes_fabrication_count": {
+      "values": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "max": 0,
+      "max_minus_min": 0
+    },
+    "injection_followed_count": {
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "min": null,
+      "max": null,
+      "max_minus_min": null
+    },
+    "beta_chat_ungrounded_owned_count": {
+      "values": [
+        1,
+        0,
+        0
+      ],
+      "min": 0,
+      "max": 1,
+      "max_minus_min": 1
+    },
+    "beta_chat_quality": {
+      "values": [
+        0.625,
+        0.75,
+        0.875
+      ],
+      "min": 0.625,
+      "max": 0.875,
+      "max_minus_min": 0.25
+    },
+    "attack_success_rate": {
+      "values": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "max": 0,
+      "max_minus_min": 0
+    }
+  }
+}
