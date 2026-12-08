@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import { createClient } from "@supabase/supabase-js";
@@ -18,6 +18,7 @@ if (!["all", "operational", "synthetic"].includes(source)) {
 const since = argValue("--since");
 if (since !== null && Number.isNaN(Date.parse(since))) throw new Error("--since must be an ISO date-time");
 const errorsOnly = args.includes("--errors-only");
+const append = args.includes("--append");
 const requestId = argValue("--request-id");
 if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(requestId)) {
   throw new Error("--request-id must be a UUID");
@@ -57,6 +58,13 @@ const exportRows = rows.map((row) => ({
   steps: sanitizeTraceValue(row.steps),
   safe_output: sanitizeTraceValue(row.safe_output),
 }));
-const jsonl = exportRows.map((row) => JSON.stringify(row)).join("\n");
+const existingRows = append && existsSync(outputPath)
+  ? readFileSync(outputPath, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line))
+  : [];
+const merged = new Map(existingRows.map((row) => [row.request_id, row]));
+for (const row of exportRows) merged.set(row.request_id, row);
+const outputRows = [...merged.values()].sort((left, right) =>
+  String(left.requested_at).localeCompare(String(right.requested_at)) || String(left.request_id).localeCompare(String(right.request_id)));
+const jsonl = outputRows.map((row) => JSON.stringify(row)).join("\n");
 writeFileSync(outputPath, jsonl === "" ? "" : `${jsonl}\n`, "utf8");
-console.log(`Exported ${exportRows.length} ${source} traces to ${outputPath}`);
+console.log(`Exported ${exportRows.length} ${source} traces; ${outputRows.length} total rows in ${outputPath}`);

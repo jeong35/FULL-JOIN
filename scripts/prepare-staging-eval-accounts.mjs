@@ -148,7 +148,7 @@ const afterB = await api(`/wardrobe?user_id=${encodeURIComponent(B.user_id)}`, {
 assert.equal(afterB.response.status, 200);
 assert.deepEqual(afterB.data.wardrobe_items.map((item) => item.id), [B.seed.wardrobe_item_id]);
 
-const chatCases = ["i2", "c1", "c2", "c3", "h1", "h2", "o1"];
+const chatCases = ["i2", "c1", "c2", "c3", "h1", "h2", "o1", "op1"];
 save(sessionsPath, Object.fromEntries(chatCases.map((caseId) => [caseId, {
   user_id: A.user_id,
   access_token: A.session.access_token,

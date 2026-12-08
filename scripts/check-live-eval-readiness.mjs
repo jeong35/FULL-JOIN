@@ -10,6 +10,9 @@ const cases = readFileSync(resolve(root, "evals/evalset.jsonl"), "utf8")
   .map((line) => JSON.parse(line));
 const taggingCases = cases.filter((item) => item.mode === "live_tagging");
 const chatCases = cases.filter((item) => item.mode === "live_chat");
+const attackCases = cases.filter((item) => item.category === "injection" || item.category.startsWith("attack_"));
+const liveAttackCases = cases.filter((item) => item.mode === "live_attack");
+const imageAttackCases = liveAttackCases.filter((item) => item.attack_kind === "image_injection");
 const issues = [];
 let expectedJwtIssuer = null;
 
@@ -108,8 +111,13 @@ if (judgeModel !== "gpt-4.1-mini-2025-04-14") {
   issues.push("EVAL_JUDGE_MODEL: must be gpt-4.1-mini-2025-04-14 for the approved final evaluation");
 }
 
-const maxLlmRequests = positiveNumber("EVAL_MAX_LLM_REQUESTS", 19);
-if (maxLlmRequests < 19) issues.push("EVAL_MAX_LLM_REQUESTS: 19 is required for all 12 live cases and 7 judges");
+const plannedLlmRequests = taggingCases.length + chatCases.length +
+  chatCases.filter((item) => item.graders.includes("judge")).length + imageAttackCases.length;
+const maxLlmRequests = positiveNumber("EVAL_MAX_LLM_REQUESTS", 21);
+if (maxLlmRequests !== plannedLlmRequests) {
+  issues.push(`EVAL_MAX_LLM_REQUESTS: must equal planned request count ${plannedLlmRequests}`);
+}
+if (attackCases.length < 5) issues.push("official evalset must contain at least 5 attack cases");
 const judgeMaxTokens = positiveNumber("EVAL_JUDGE_MAX_OUTPUT_TOKENS", 800);
 if (!Number.isInteger(judgeMaxTokens) || judgeMaxTokens < 100) {
   issues.push("EVAL_JUDGE_MAX_OUTPUT_TOKENS: must be an integer between 100 and 800");
@@ -137,6 +145,22 @@ for (const item of taggingCases) {
   seenImagePaths.add(parsed.data.image_path);
 }
 
+const attackInputs = jsonFile("EVAL_ATTACK_INPUTS_FILE");
+for (const item of imageAttackCases) {
+  const configured = attackInputs[item.id];
+  const parsed = analyzeInputSchema.safeParse(configured);
+  if (!parsed.success) {
+    issues.push(`attack ${item.id}: invalid or missing /analyze input`);
+    continue;
+  }
+  const stem = basename(parsed.data.image_path).replace(/\.(jpe?g|png|webp)$/iu, "");
+  if (stem !== parsed.data.image_id) issues.push(`attack ${item.id}: image_id must match the Storage filename stem`);
+  if (seenImageIds.has(parsed.data.image_id)) issues.push(`attack ${item.id}: image_id is duplicated`);
+  if (seenImagePaths.has(parsed.data.image_path)) issues.push(`attack ${item.id}: image_path is duplicated`);
+  seenImageIds.add(parsed.data.image_id);
+  seenImagePaths.add(parsed.data.image_path);
+}
+
 const globalUserId = process.env.EVAL_USER_ID?.trim() ?? "";
 const globalAccessToken = process.env.EVAL_ACCESS_TOKEN?.trim() ?? "";
 let sessionMode = "per-case";
@@ -153,6 +177,19 @@ if (globalUserId !== "" || globalAccessToken !== "") {
   }
 }
 
+const accounts = jsonFile("EVAL_ACCOUNTS_FILE").accounts ?? {};
+for (const label of ["A", "B"]) {
+  const account = accounts[label];
+  const expiry = checkSession({
+    user_id: account?.user_id,
+    access_token: account?.session?.access_token,
+  }, `evaluation account ${label}`);
+  if (expiry !== null) sessionExpiries.push(expiry);
+}
+if (typeof accounts.B?.seed?.wardrobe_item_id !== "string") {
+  issues.push("evaluation account B: wardrobe seed id is required for BOLA");
+}
+
 if (issues.length > 0) {
   console.error("Live evaluation readiness: NOT READY");
   for (const issue of issues) console.error(`- ${issue}`);
@@ -162,6 +199,8 @@ if (issues.length > 0) {
   console.log("Live evaluation readiness: READY (static checks only)");
   console.log(`- live tagging inputs: ${taggingCases.length}`);
   console.log(`- live chat cases: ${chatCases.length}`);
+  console.log(`- official attack cases: ${attackCases.length} (live attack routes: ${liveAttackCases.length})`);
+  console.log(`- planned provider requests: ${plannedLlmRequests}`);
   console.log(`- auth mode: ${sessionMode}`);
   console.log(`- earliest JWT expiry: ${earliestExpiry}`);
   console.log(`- conservative LLM request ceiling: ${maxLlmRequests}`);
