@@ -5,6 +5,7 @@ import { classifyGap, type ItemForGapAnalysis, type WardrobeItemForGapAnalysis }
 
 export const ACTION_CHAT_INTENTS = [
   "today_outfit",
+  "unsupported_wardrobe_only_generation",
   "wardrobe_outfit_search",
   "find_style",
   "find_similar_item",
@@ -82,6 +83,7 @@ export function classifyActionChatIntents(message: string, context: { hasSelecte
   const wantsNotification = /(알림|추천받|(?:매일|내일|아침|저녁).*(?:알려\s*줘|알려\s*주세요))/u.test(normalized);
   const wantsToday = /오늘.*(뭐\s*입|입을|코디|옷)|오늘.*날씨.*(반팔|긴팔|아우터|겉옷|재킷|코트|패딩)|지금.*뭐\s*입|오늘의\s*룩/u.test(normalized);
   const wantsOwned = /(내\s*옷|옷장|가지고\s*있는|등록한).*(코디|입을|추천|찾)/u.test(normalized);
+  const wantsWardrobeOnlyGeneration = /(내\s*옷|옷장|가지고\s*있는|등록한).*(코디|조합).*(추천|생성|만들|짜|구성)/u.test(normalized);
   const hasExplicitShoppingTarget = /(상품|제품|쇼핑몰|구매|사고\s*싶|살\s*(?:옷|곳)|링크)/u.test(normalized);
   const wantsSimilar = hasExplicitShoppingTarget && /(비슷한|유사한|찾|추천|보여|알려|살\s*곳)/u.test(normalized);
   const wantsPhotoAnalysis = /(이\s*사진|사진\s*속).*(무슨\s*옷|아이템|분석)/u.test(normalized);
@@ -98,7 +100,11 @@ export function classifyActionChatIntents(message: string, context: { hasSelecte
   const general = /(관리|세탁|보관|어울리는\s*색|패션|스타일링|면접|데이트|하객|어떻게\s*입)/u.test(normalized);
 
   if (wantsToday) intents.push("today_outfit");
-  if (wantsOwned && !wantsToday && !wantsPhotoWardrobeMatch) intents.push("wardrobe_outfit_search");
+  if (wantsWardrobeOnlyGeneration && !wantsToday && !wantsPhotoWardrobeMatch) {
+    intents.push("unsupported_wardrobe_only_generation");
+  } else if (wantsOwned && !wantsToday && !wantsPhotoWardrobeMatch) {
+    intents.push("wardrobe_outfit_search");
+  }
   if (wantsStyle && !wantsOwned) intents.push("find_style");
   if (wantsSimilar) intents.push("find_similar_item");
   if (wantsAdd) intents.push("add_wardrobe_item");
@@ -112,6 +118,7 @@ export function classifyActionChatIntents(message: string, context: { hasSelecte
 
 const ACTION_PRIORITY: Readonly<Record<ActionChatIntent, readonly ChatAction["type"][]>> = {
   today_outfit: ["OPEN_RECOMMENDATION", "OFFER_DAILY_REMINDER"],
+  unsupported_wardrobe_only_generation: ["OPEN_ARCHIVE"],
   wardrobe_outfit_search: ["OPEN_COMPARISON", "OPEN_STYLE_DETAIL", "OPEN_PHOTO_ADD", "OPEN_WARDROBE_ADD", "OPEN_WARDROBE"],
   find_style: ["OPEN_FILTERED_FEED", "OPEN_STYLE_DETAIL"],
   find_similar_item: ["OPEN_PRODUCT_SEARCH", "OPEN_ARCHIVE"],
@@ -160,6 +167,13 @@ export function selectedPhotoComparisonAnswer(statuses: readonly ("활용" | "�
     "선택한 사진과 내 옷장을 비교했어요.",
     `바로 활용 가능한 옷 ${reusable}개, 비슷한 옷 ${similar}개, 새로 필요한 옷 ${needed}개로 확인했어요.`,
   ].join(" ");
+}
+
+export function unsupportedWardrobeOnlyGenerationResponse(): { answer: string; action: ChatActionDraft } {
+  return {
+    answer: "현재는 옷장에 등록된 옷만으로 새로운 코디를 생성하는 기능을 지원하지 않아요. 대신 저장한 스타일 사진을 선택하면 그 사진과 옷장을 비교할 수 있어요.",
+    action: { type: "OPEN_ARCHIVE", label: "저장한 스타일 사진 선택하기", params: {} },
+  };
 }
 
 export function actionChatRequiresLlm(intents: readonly ActionChatIntent[]): boolean {

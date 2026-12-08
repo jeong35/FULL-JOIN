@@ -39,6 +39,7 @@ import {
   actionChatRequiresAction,
   selectedPhotoComparisonAnswer,
   selectChatActionDrafts,
+  unsupportedWardrobeOnlyGenerationResponse,
   wardrobeRegistrationDraft,
   type ChatAction,
   type ChatActionDraft,
@@ -1625,6 +1626,12 @@ async function handleChat(request: Request, db: SupabaseClient, trace: LlmTraceC
   let results: ActionStyleResult[] = [];
   let products = legacy?.products ?? [];
 
+  if (actionIntents.includes("unsupported_wardrobe_only_generation")) {
+    const unsupported = unsupportedWardrobeOnlyGenerationResponse();
+    answerParts.push(unsupported.answer);
+    actionDrafts.push(unsupported.action);
+  }
+
   if (actionIntents.includes("wardrobe_outfit_search")) {
     if (chatWardrobe.length === 0) {
       answerParts.push("앱에 등록된 옷이 아직 없어 내 옷장 기준 코디를 비교할 수 없어요. 실제로 옷이 없다는 뜻은 아니며, 사진으로 등록하면 바로 비교할 수 있어요.");
@@ -1741,7 +1748,7 @@ async function handleChat(request: Request, db: SupabaseClient, trace: LlmTraceC
 
   // 실제 조회·화면 연결은 결정적으로 처리한다. 일반 조언 또는 선택 사진의 문장 편집에만 한 번의 LLM 호출을 허용한다.
   const needsGeneralAdvice = actionChatRequiresLlm(actionIntents) || (legacy !== null && chatRequiresLlm(legacy.intents));
-  const needsGroundedComposer = legacy !== null && !needsGeneralAdvice;
+  const needsGroundedComposer = legacy !== null && !needsGeneralAdvice && !actionIntents.includes("unsupported_wardrobe_only_generation");
   const needsLlm = needsGeneralAdvice || needsGroundedComposer;
   trace.step("build_grounded_response", "success", {
     result_count: results.length,
