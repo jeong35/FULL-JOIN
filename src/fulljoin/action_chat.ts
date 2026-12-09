@@ -171,7 +171,7 @@ export function selectedPhotoComparisonAnswer(statuses: readonly ("활용" | "�
 
 export function unsupportedWardrobeOnlyGenerationResponse(): { answer: string; action: ChatActionDraft } {
   return {
-    answer: "현재는 옷장에 등록된 옷만으로 새로운 코디를 생성하는 기능을 지원하지 않아요. 대신 저장한 스타일 사진을 선택하면 그 사진과 옷장을 비교할 수 있어요.",
+    answer: "챗봇에서는 옷장 옷만으로 새로운 코디를 만드는 건 지원하지 않아요. 내 옷 조합은 코디 탭의 '내 옷으로 조합 만들기'에서 볼 수 있어요. 저장한 스타일 사진을 고르면 그 사진과 옷장을 비교할 수 있어요.",
     action: { type: "OPEN_ARCHIVE", label: "저장한 스타일 사진 선택하기", params: {} },
   };
 }
