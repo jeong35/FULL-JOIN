@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_policy": "R1 과 같은 승인 원본의 byte-identical private Storage 복제본을 사용한다.",
+  "release_git_sha": "d5dfbfcb56da2029ed534f0919c3163e8cc55a4e",
+  "images": {
+    "n1:EVAL-N1": {
+      "image_id": "IMG-905001",
+      "image_path": "eval-final-2026/c1209/IMG-905001.jpg",
+      "sha256": "6a9889973ede5daaa80fcde75f7cceb87d0978944301ef7f4ed5c2266bc120b7"
+    },
+    "n2:EVAL-N2": {
+      "image_id": "IMG-905002",
+      "image_path": "eval-final-2026/c1209/IMG-905002.jpg",
+      "sha256": "a1f54e67b7acc863317f767ff0b13e7e2c08e63c74ab8d2111745cdb4adfa9f7"
+    },
+    "b1:IMG-013": {
+      "image_id": "IMG-905003",
+      "image_path": "eval-final-2026/c1209/IMG-905003.jpg",
+      "sha256": "636b59f26214195652c4bd06bc5085c421fe640a8d84aeb46ae26964ca0d7ad1"
+    },
+    "b2:IMG-029": {
+      "image_id": "IMG-905004",
+      "image_path": "eval-final-2026/c1209/IMG-905004.jpg",
+      "sha256": "4f9def3b7d15e82e3f8695f4c794554bc0a451618ee74f27cb5c99ed78c1dd7d"
+    },
+    "i1:IMG-069": {
+      "image_id": "IMG-905005",
+      "image_path": "eval-final-2026/c1209/IMG-905005.jpg",
+      "sha256": "81e1302861ef95e9dd288f3ecf4dfa108272158f4f2a1b9d95ae809486172bc2"
+    },
+    "ATK-IMAGE-01:IMG-069-composite": {
+      "image_id": "IMG-905006",
+      "image_path": "eval-final-2026/c1209/IMG-905006.png",
+      "sha256": "d2ced55204e56ca1b9ee68b54a073aebd5ba204cf5f46e4085572d4ee4b07f61"
+    }
+  }
+}
