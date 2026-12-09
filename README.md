@@ -124,7 +124,7 @@ npm run check
 - 운영 LLM trace는 DB에 익명화해 저장하고 `npm run export:traces -- --source operational`로 `logs/trace.jsonl` 스냅샷을 만들 수 있습니다. 원문·사진·인증정보를 포함하지 않는 필드 계약과 synthetic 구분은 [`docs/LLMOPS_OBSERVABILITY.md`](docs/LLMOPS_OBSERVABILITY.md)를 따릅니다.
 - 작성지침의 표준 구조와 이름이 다른 파일: 테스트 하니스는 `tests/test_gap_analysis_golden.ts`·`tests/test_acceptance_contracts_golden.ts`(지침 예시는 `.py`), evals 러너는 `evals/run_evals.ts`(지침 예시는 `run_evals.py`)예요. 저장소가 TypeScript라 확장자만 달라요. 챗봇 Judge는 `evals/judge_prompt.md`와 Structured Outputs 계약으로 실행하며, 실행별 응답·usage·오류는 결과 JSON의 `judge_execution`에 남깁니다.
 
-## 강의90 LLMOps 최종평가 재현
+## 강의09 LLMOps 최종평가 재현
 
 평가 대상은 Staging `full-join-staging`(`ylbrssggfzuzyhgdhehu`)이고 API 주소는 `https://ylbrssggfzuzyhgdhehu.supabase.co/functions/v1/api`입니다. Production 앱과 데이터는 평가에 사용하지 않습니다. 고정 모델은 이미지 분석·챗봇·Judge 모두 `gpt-4.1-mini-2025-04-14`입니다.
 
